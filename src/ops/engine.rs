@@ -175,8 +175,9 @@ impl<A: Ask> Engine<A> {
         self.history.add("xóa", std::mem::take(&mut result.steps));
         let mut erased = 0;
         if !result.no_bin.is_empty() && self.confirm(Why::NoBin, &result.no_bin) {
-            let failed = self.erase(&result.no_bin);
-            erased = result.no_bin.len() - failed.len();
+            let paths = self.still_same(targets, result.no_bin, &mut problems);
+            let failed = self.erase(&paths);
+            erased = paths.len() - failed.len();
             problems.extend(failed);
         }
         let mut message = match binned {
@@ -311,19 +312,7 @@ impl<A: Ask> Engine<A> {
                 ..Default::default()
             };
         }
-        // Hộp xác nhận có thể mở lâu: kiểm tra lại lần nữa ngay trước khi xóa.
-        items.retain(|path| {
-            let target = targets
-                .iter()
-                .find(|t| t.path.file_name() == path.file_name());
-            match target.map(|target| self.unchanged(target, true)) {
-                Some(Err(reason)) => {
-                    problems.push(line(path, &reason));
-                    false
-                }
-                _ => true,
-            }
-        });
+        let items = self.still_same(targets, items, &mut problems);
         let failed = self.erase(&items);
         let erased = items.len() - failed.len();
         problems.extend(failed);
@@ -332,6 +321,31 @@ impl<A: Ask> Engine<A> {
             problems,
             ..Default::default()
         }
+    }
+
+    /// Hộp xác nhận có thể mở lâu: kiểm tra lại lần nữa ngay trước khi xóa hẳn, bỏ các mục đã đổi.
+    fn still_same(
+        &self,
+        targets: &[Target],
+        items: Vec<PathBuf>,
+        problems: &mut Vec<String>,
+    ) -> Vec<PathBuf> {
+        let mut good = Vec::new();
+        let mut reasons = Vec::new();
+        for target in targets {
+            match self.unchanged(target, true) {
+                Ok(path) => good.push(path),
+                Err(reason) => reasons.push((name_of(&target.path), reason)),
+            }
+        }
+        let (kept, changed): (Vec<_>, Vec<_>) =
+            items.into_iter().partition(|path| good.contains(path));
+        problems.extend(changed.iter().map(|path| {
+            let name = name_of(path);
+            let reason = reasons.iter().find(|(changed, _)| *changed == name);
+            line(path, reason.map_or("đã thay đổi", |(_, reason)| reason))
+        }));
+        kept
     }
 
     /// Xóa hẳn các mục đã được xác nhận. Trả về các mục không xóa được.

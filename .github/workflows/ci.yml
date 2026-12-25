@@ -34,7 +34,7 @@ jobs:
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $env:QCFILE_DU_LIEU = Join-Path $env:RUNNER_TEMP "du-lieu"
-          cargo test --locked --target $env:TARGET --test ifileoperation --test thao_tac --no-fail-fast -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
+          cargo test --locked --target $env:TARGET --test ifileoperation --test thao_tac --test thung_rac_nho --no-fail-fast -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
           $code = $LASTEXITCODE
           "| Mục | Kết quả |`n|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append
           Select-String "^.*(CKT|ĐO) \| (.*)$" ckt.log | ForEach-Object { "| $($_.Matches[0].Groups[2].Value) |" } | Out-File $env:GITHUB_STEP_SUMMARY -Append

@@ -17,7 +17,7 @@ use super::{
     engine::{DONE, Engine, exists, measure, name_of, refused},
     gate,
     own::Journal,
-    shell::move_over_nothing,
+    shell::rename,
     transfer::random,
     undo::Step,
 };
@@ -73,7 +73,7 @@ impl Temporary {
     fn settle(mut self, folder: &Path, name: &str) -> Result<PathBuf, String> {
         let name = names::free(name, self.is_dir, |name| exists(&folder.join(name)));
         let path = folder.join(name);
-        move_over_nothing(&self.path, &path).map_err(|e| explain(e.code()))?;
+        rename(&self.path, &path).map_err(|e| explain(e.code()))?;
         self.keep = true;
         Ok(path)
     }

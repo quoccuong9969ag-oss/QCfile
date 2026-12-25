@@ -32,6 +32,7 @@ use windows::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
+            Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy},
             Threading::CreateMutexW,
         },
         UI::{
@@ -49,7 +50,7 @@ use windows::{
                 ShowWindow, TranslateMessage, UnregisterDeviceNotification, WINDOWPLACEMENT,
                 WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA,
                 WM_CTLCOLORSTATIC, WM_DESTROY, WM_DEVICECHANGE, WM_DPICHANGED, WM_ENDSESSION,
-                WM_GETMINMAXINFO, WM_NOTIFY, WM_SIZE,
+                WM_GETMINMAXINFO, WM_NOTIFY, WM_QUERYENDSESSION, WM_SIZE,
             },
         },
     },
@@ -563,6 +564,10 @@ fn drain() {
 fn done(report: Report, undo: Option<String>, redo: Option<String>, clipboard: u32) {
     let shown = with(|app| {
         app.busy = app.busy.saturating_sub(1);
+        if app.busy == 0 {
+            // SAFETY: cửa sổ của luồng này; chưa đặt lý do nào thì hàm chỉ báo lỗi.
+            let _ = unsafe { ShutdownBlockReasonDestroy(app.ui.window) };
+        }
         app.undo = undo;
         app.redo = redo;
         if clipboard != 0 && report.finished {
@@ -719,6 +724,14 @@ extern "system" fn window_proc(
                     }
                     return LRESULT(1);
                 }
+            }
+            WM_QUERYENDSESSION => {
+                // Đang chép dở: Windows hiện lý do và để người dùng chọn chờ hay vẫn tắt máy.
+                let busy = with(|app| app.busy > 0) == Some(true);
+                if busy {
+                    let _ = ShutdownBlockReasonCreate(window, w!("QCfile đang chép hoặc xóa file"));
+                }
+                return LRESULT(isize::from(!busy));
             }
             WM_ENDSESSION => {
                 if wparam.0 != 0 {

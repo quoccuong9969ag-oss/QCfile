@@ -13,7 +13,7 @@ use super::{
     engine::{DONE, Engine, exists, line, measure, name_of, refused},
     gate,
     own::Journal,
-    shell::{Outcome, move_over_nothing},
+    shell::{Outcome, rename},
     undo::Step,
 };
 use crate::{
@@ -358,9 +358,20 @@ fn replace<A: Ask>(
     let queue = [(item.from.clone(), Some(temporary))];
     let outcome = engine.shell.transfer(&queue, folder, is_move);
     let (created, state) = settle(&outcome, item, is_move);
-    let Some(fresh) = created.filter(|_| state == DONE) else {
-        finish(journal, &target, &state);
-        return Err(state);
+    let fresh = match created {
+        Some(fresh) if state == DONE => fresh,
+        Some(part) => {
+            finish(journal, &part, &state);
+            let reason = format!("{state}; bản mới nằm ở {}", name_of(&part));
+            if !is_move {
+                steps.push(Step::made(part));
+            }
+            return Err(reason);
+        }
+        None => {
+            finish(journal, &target, &state);
+            return Err(state);
+        }
     };
 
     let mut recycled = engine.recycle_paths(std::slice::from_ref(&target));
@@ -376,7 +387,7 @@ fn replace<A: Ask>(
         names::free(&name, false, |name| exists(&folder.join(name)))
     };
     let last = folder.join(last);
-    let end = match move_over_nothing(&fresh, &last) {
+    let end = match rename(&fresh, &last) {
         Ok(()) => last,
         Err(_) => fresh,
     };
