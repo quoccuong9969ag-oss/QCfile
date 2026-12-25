@@ -6,6 +6,7 @@ pub mod own;
 pub mod shell;
 mod transfer;
 mod undo;
+mod unzip;
 mod zip;
 
 use std::path::PathBuf;

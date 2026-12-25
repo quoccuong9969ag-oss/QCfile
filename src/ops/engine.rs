@@ -13,7 +13,7 @@ use super::{
     Ask, Forever, Job, Report, Target, Why, gate,
     own::Journal,
     shell::{Shell, WAITS, is_locked, is_passing, rename},
-    transfer, undo, zip,
+    transfer, undo, unzip, zip,
 };
 use crate::{
     list::tree::{Measure, walk},
@@ -65,7 +65,7 @@ impl<A: Ask> Engine<A> {
             Job::Copy(items, folder) => transfer::run(self, &items, &folder, false),
             Job::Move(items, folder) => transfer::run(self, &items, &folder, true),
             Job::Zip(items, folder) => zip::create(self, &items, &folder),
-            Job::Unzip(file, folder) => zip::extract(self, &file, &folder),
+            Job::Unzip(file, folder) => unzip::extract(self, &file, &folder),
             Job::Undo => undo::undo(self),
             Job::Redo => undo::redo(self),
         }

@@ -25,7 +25,7 @@ use windows::{
 use super::{
     actions, clipboard,
     controls::{ID_BANNER, ID_FILTER, Ui, send},
-    list, places, with,
+    list, notify, places, with,
 };
 
 macro_rules! commands {
@@ -60,7 +60,7 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 /// Phím tắt. Ô đang gõ chữ giữ các phím sửa chữ của nó.
 pub fn shortcut(ui: Ui, message: &MSG) -> bool {
     if message.message == WM_MBUTTONUP && message.hwnd == ui.tabs {
-        actions::close_tab_under_mouse();
+        notify::close_tab_under_mouse();
         return true;
     }
     if message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN {

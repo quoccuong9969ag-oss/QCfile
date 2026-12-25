@@ -58,9 +58,9 @@ function Press([byte[]]$Keys) {
     foreach ($key in $Keys) { [Win]::keybd_event($key, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 15 }
     Start-Sleep -Milliseconds 120
 }
-function Type([string]$Text) { foreach ($letter in $Text.ToUpper().ToCharArray()) { Press @([byte]$letter) } }
+function Send-Text([string]$Text) { foreach ($letter in $Text.ToUpper().ToCharArray()) { Press @([byte]$letter) } }
 # Gõ tên để nhảy tới một dòng. Danh sách nhớ các chữ vừa gõ trong một giây, nên phải chờ.
-function Find([string]$Text) { Start-Sleep -Milliseconds 1300; Type $Text }
+function Find([string]$Text) { Start-Sleep -Milliseconds 1300; Send-Text $Text }
 function Open([string]$Path) {
     $script:clock = [Diagnostics.Stopwatch]::StartNew()
     $script:app = Start-Process $exePath -ArgumentList "`"$Path`"" -PassThru
@@ -97,7 +97,7 @@ try {
 
     Find "beta"
     Press @($F2)
-    Type "gamma"
+    Send-Text "gamma"
     Press @($Enter)
     Wait-For "F2 đổi phần tên, giữ đuôi" { Test-Path (Join-Path $folder "GAMMA.txt") }
     Press @($Ctrl, 90)
@@ -106,7 +106,7 @@ try {
     Press @($Ctrl, $Shift, 78)
     Wait-For "Ctrl+Shift+N tạo thư mục" { Test-Path (Join-Path $folder "Thư mục mới") }
     Start-Sleep -Milliseconds 700
-    Type "moi"
+    Send-Text "moi"
     Press @($Enter)
     Wait-For "đặt tên ngay cho thư mục vừa tạo" { Test-Path (Join-Path $folder "moi") }
     Start-Sleep -Milliseconds 500
