@@ -249,7 +249,7 @@ So theo từng phần của đường dẫn thật, không so chuỗi (`C:\Windo
 | Chuyển thư mục vào trong chính nó | So đường dẫn thật, kể cả qua junction và khác chữ hoa thường |
 | Junction trỏ sang thư mục khác | Khi xóa, chỉ xóa liên kết. Có bài thử riêng |
 | Tên kết thúc bằng dấu chấm hoặc dấu cách, tên `nul`, `con` | Windows tự bỏ dấu chấm cuối: lệnh xóa `foo.` có thể xóa `foo`. WinRust đã gặp lỗi này và viết riêng `exact.rs`. Bản 1.0: hiện các mục này nhưng **từ chối** thao tác và nói lý do |
-| Đường dẫn dài hơn 260 ký tự: xem được nhưng `IFileOperation` có thể không nhận **[CKT]** | Thử ở giai đoạn 0. Không nhận thì từ chối thao tác và nói lý do, không tự viết đường vòng |
+| Đường dẫn dài hơn 260 ký tự: xem được nhưng `IFileOperation` nhận được (B15) | Đọc danh sách bằng `\\?\`, nhưng đưa cho `IFileOperation` đường dẫn thường: nó từ chối dạng `\\?\` và từ chối dấu `/` |
 | Hoàn tác ghi đè lên file mới | Hoàn tác không bao giờ thay file đang có |
 | Hai tên giống hệt mắt nhìn (chữ dựng sẵn và chữ tổ hợp, thường gặp ở file từ máy Mac) | Coi là hai file khác nhau; chỉ gộp khi lọc |
 | Đổi nhầm đuôi file | F2 chỉ bôi đen phần tên; đổi đuôi thì hỏi |
@@ -266,8 +266,8 @@ So theo từng phần của đường dẫn thật, không so chuỗi (`C:\Windo
    - **Thư mục trùng:** Giữ cả hai (chọn sẵn) · Bỏ qua · Gộp.
 4. **Thay thế** theo thứ tự này để lúc nào cũng còn một bản: chép bản mới vào cùng thư mục với tên tạm, đưa bản cũ vào Thùng rác, đổi tên bản mới. Nơi không có Thùng rác thì nói rõ bản cũ sẽ mất hẳn và hỏi lại.
 5. **Gộp:** 1.0 giao cho hộp hỏi của Windows. Ghi rõ trong hộp: file bị thay khi gộp không lấy lại được. Việc gộp không hoàn tác được. Riêng thao tác này bỏ `FOF_RENAMEONCOLLISION` để Windows hỏi từng file.
-6. Dán vào chính thư mục nguồn: tạo `tên (2).ext`.
-7. Bộ nhận kết quả (`IFileOperationProgressSink`) ghi tên thật của từng mục vừa tạo. **[CKT]** Windows gọi bộ này cho từng file con hay chỉ mục trên cùng.
+6. Dán vào chính thư mục nguồn: tạo `tên (2).ext`. App tự chọn tên này và truyền cho Windows; để Windows tự đặt thì thành `tên - Copy.ext`.
+7. Bộ nhận kết quả (`IFileOperationProgressSink`) ghi tên thật của từng mục vừa tạo. Chép, hoặc chuyển sang ổ khác: báo từng file con. Chuyển cùng ổ, xóa: chỉ báo mục trên cùng (B15). `PerformOperations` trả thành công cả khi hết chỗ giữa chừng, nên phải xem `GetAnyOperationsAborted` và mã của từng mục; mã thành công có thể khác 0.
 8. Chuyển xong mới xóa clipboard, và chỉ khi clipboard chưa đổi.
 9. Đóng cửa sổ khi đang làm: ẩn cửa sổ, làm xong mới thoát.
 
@@ -297,7 +297,7 @@ Giữ 64 thao tác gần nhất trong phiên, mất khi đóng app, như WinRust
 
 Hỏng giữa chừng: giữ phần chưa hoàn tác trong danh sách, báo mục nào lỗi.
 
-Lấy lại từ Thùng rác: ưu tiên chuyển `IShellItem` mà `PostDeleteItem` trả về bằng `IFileOperation` **[CKT]**. Không được thì đọc cặp file `$I`, `$R` và đổi tên không ghi đè, như `recycle/mod.rs` của WinRust.
+Lấy lại từ Thùng rác: ưu tiên chuyển `IShellItem` mà `PostDeleteItem` trả về bằng `IFileOperation` (đã thử được, B15). Không được thì đọc cặp file `$I`, `$R` và đổi tên không ghi đè, như `recycle/mod.rs` của WinRust.
 
 ### Nhật ký
 `%LOCALAPPDATA%\QCfile\nhat-ky\2026-12.tsv`: giờ, việc, nguồn, đích, kết quả. Ghi "bắt đầu" và đẩy xuống ổ trước khi làm. Giữ 90 ngày, có nút xóa. Không gửi đi đâu. Nhật ký chứa tên file cá nhân: không đưa vào repo, không kèm vào báo lỗi khi chưa hỏi.
@@ -347,7 +347,7 @@ Tên tiếng Việt dạng dựng sẵn và tổ hợp; emoji; đường dẫn d
 - ZIP: nén bằng app rồi giải bằng `Expand-Archive`, và ngược lại; ZIP có `..`; ZIP hỏng; ZIP khai cỡ giả.
 - Tắt ngang app khi đang chép, mở lại phải thấy thông báo việc chưa xong.
 
-**[CKT]** Máy ảo `windows-latest` là Windows Server, không phải Windows 10 LTSC. Qua hết trên đó chưa có nghĩa là đúng trên máy chủ dự án, nên giai đoạn 7 là bắt buộc.
+Máy ảo `windows-latest` là Windows Server, không phải Windows 10 LTSC. Qua hết trên đó chưa có nghĩa là đúng trên máy chủ dự án, nên giai đoạn 7 là bắt buộc.
 
 ### Cách chủ dự án tự thử an toàn
 1. Tạo thư mục `C:\Thu-QCfile`.
@@ -453,3 +453,19 @@ Xong thì báo: mục [CKT] nào đúng, mục nào sai, và mình cần thử g
 - `ReadDirectoryChangesW`: https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-readdirectorychangesw
 - Crate `zip`: https://docs.rs/zip/latest/zip/read/struct.ZipArchive.html
 - Phí GitHub Actions: https://docs.github.com/en/billing/concepts/product-billing/github-actions
+
+## B15. Kết quả giai đoạn 0
+
+Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows Server), bằng `tests/ifileoperation.rs`. **Chưa chạy trên Windows 10.** Mỗi lần CI chạy đều thử lại.
+
+| Mục | Kết quả | Ảnh hưởng tới kế hoạch |
+|---|---|---|
+| Xóa vào Thùng rác, biết file nằm ở đâu trong đó | Đúng, trên C: và trên ổ ảo NTFS, FAT32 | Không |
+| Lấy lại từ Thùng rác bằng `IFileOperation`, cả file lẫn thư mục | Đúng, nội dung nguyên vẹn. Tên bị chiếm thì không đè | Không cần đọc file `$I`, `$R` |
+| Nhận ra nơi không có Thùng rác | Đúng với đường mạng: cờ thiếu, app dừng được, file còn | **USB thật chưa thử**, để giai đoạn 7 |
+| Trùng tên không ghi đè | Đúng, cả file và thư mục | Windows đặt tên `- Copy`; muốn `(2)` thì app tự chọn tên |
+| Bộ nhận kết quả báo từng file con | Chỉ khi chép hoặc chuyển sang ổ khác | Nhật ký chuyển cùng ổ và xóa chỉ ghi mục trên cùng |
+| Đường dẫn trên 260 ký tự | Chép ra, chép vào, xóa đều được với đường dẫn thường; dạng `\\?\` bị từ chối | Đổi dòng ở B5.4 |
+| Tên `foo.` | **Nguy hiểm thật:** lệnh xóa `foo.` xóa mất `foo` vào Thùng rác | Giữ quyết định từ chối các tên này |
+| Xóa junction hoặc thư mục chứa junction | File ở thư mục đích còn nguyên | Không |
+| Hết chỗ giữa chừng khi chuyển sang ổ khác | File nào cũng còn đủ một bản. Windows vẫn trả "thành công" | Phải xem mã từng mục, xem B6 |
