@@ -5,4 +5,5 @@ pub mod format;
 pub mod history;
 pub mod names;
 pub mod rules;
+pub mod settings;
 pub mod text;

@@ -154,6 +154,9 @@ pub fn explain(code: HRESULT) -> String {
 pub fn explain_io(error: &std::io::Error) -> String {
     match error.raw_os_error() {
         Some(code) => explain(WIN32_ERROR(code as u32).to_hresult()),
+        None if error.to_string().contains("checksum") => {
+            "nội dung bị hỏng (sai mã kiểm tra)".into()
+        }
         None => error.to_string(),
     }
 }

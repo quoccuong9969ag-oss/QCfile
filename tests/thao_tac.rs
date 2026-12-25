@@ -63,6 +63,11 @@ fn doi_ten() {
     assert_eq!(read(&file).as_deref(), Some("a"));
     ok(app.run(Job::Redo));
     assert_eq!(read(lab.at("Đổi.pdf")).as_deref(), Some("a"));
+    // Đổi đuôi khi Explorer đang ẩn đuôi file: không được thành `y.pdf.txt`.
+    let other = lab.file("x.txt", "x");
+    ok(app.run(Job::Rename(target(&other), "y.pdf".into())));
+    assert_eq!(read(lab.at("y.pdf")).as_deref(), Some("x"));
+    ok(app.run(Job::Undo));
     // Tên cũ đã có file khác: không hoàn tác, không đè.
     lab.file("a.txt", "khac");
     assert!(!app.run(Job::Undo).problems.is_empty());
@@ -366,11 +371,11 @@ fn sang_o_khac_va_het_cho() {
     let lab = Lab::new("o-khac");
     let far = Lab::inside(&disk("QC_DISK_NTFS"), "dich");
     lab.file(r"cay\1.txt", "mot");
-    lab.file(r"cay\con\2.txt", "hai");
+    lab.file(r"cay\nho\2.txt", "hai");
     let before = lab.list();
     let mut app = engine(&[], keep());
     ok(app.run(Job::Move(vec![lab.at("cay")], far.0.clone())));
-    assert_eq!(read(far.at(r"cay\con\2.txt")).as_deref(), Some("hai"));
+    assert_eq!(read(far.at(r"cay\nho\2.txt")).as_deref(), Some("hai"));
     ok(app.run(Job::Undo));
     assert_eq!(lab.list(), before);
     assert!(far.list().is_empty());
@@ -444,8 +449,8 @@ fn powershell(command: &str) {
 fn zip_khop_voi_windows() {
     let lab = Lab::new("zip");
     lab.file(r"Hồ sơ\Hóa đơn 118.txt", "noi dung");
-    lab.file(r"Hồ sơ\con\rong.txt", "");
-    lab.file(r"Hồ sơ\con\lap.txt", &"lap lai ".repeat(100_000));
+    lab.file(r"Hồ sơ\nhỏ\rong.txt", "");
+    lab.file(r"Hồ sơ\nhỏ\lap.txt", &"lap lai ".repeat(100_000));
     lab.folder(r"Hồ sơ\trong");
     let original = {
         let mut found = Default::default();
@@ -589,7 +594,7 @@ fn doc_20000_file() {
     println!("ĐO | 20.000 file: đọc {read_time:?}, sắp xếp {sort_time:?}, lọc {filter_time:?}");
     assert_eq!(rows.len(), 20_000);
     assert_eq!(entries[rows[10] as usize].name, "Hóa đơn số 10.pdf");
-    assert_eq!(found.len(), 11);
+    assert_eq!(found.len(), 12); // 1999, 11999, 19990 tới 19999
 }
 
 #[test]

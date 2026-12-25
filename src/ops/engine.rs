@@ -12,7 +12,7 @@ use windows::Win32::Foundation::E_ABORT;
 use super::{
     Ask, Forever, Job, Report, Target, Why, gate,
     own::Journal,
-    shell::{Shell, WAITS, is_locked, is_passing, move_over_nothing},
+    shell::{Shell, WAITS, is_locked, is_passing, rename},
     transfer, undo, zip,
 };
 use crate::{
@@ -145,21 +145,10 @@ impl<A: Ask> Engine<A> {
             return Err(format!("Đã có {name} ở đây."));
         }
         let journal = Journal::start("Đổi tên", &[(from.to_owned(), to.clone())]);
-        let result = if only_case {
-            // Với Windows đây là cùng một tên, nên không nhờ IFileOperation: nó sẽ tránh trùng tên.
-            move_over_nothing(from, &to)
-                .map(|()| to.clone())
-                .map_err(|error| explain(error.code()))
-        } else {
-            let outcome = self.shell.rename(from, name);
-            match outcome.first() {
-                Some(event) if event.is_ok() => {
-                    Ok(event.created.as_ref().map_or(to.clone(), item_path))
-                }
-                Some(event) => Err(explain(event.code)),
-                None => Err(explain(outcome.code)),
-            }
-        };
+        // Tên đích đã có thì Windows báo lỗi, không ghi đè; chỉ đổi chữ hoa thường thì được.
+        let result = rename(from, &to)
+            .map(|()| to.clone())
+            .map_err(|error| explain(error.code()));
         let state = result.as_ref().err().cloned().unwrap_or(DONE.into());
         let end = result.as_ref().unwrap_or(&to).clone();
         journal.end("Đổi tên", &[(from.to_owned(), end, state)]);

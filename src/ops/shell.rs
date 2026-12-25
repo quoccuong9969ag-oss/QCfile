@@ -381,15 +381,6 @@ impl Shell {
         Ok(())
     }
 
-    pub fn rename(&self, path: &Path, name: &str) -> Outcome {
-        self.patiently(|| {
-            self.run(KEEP_BOTH, true, |operation| {
-                // SAFETY: chuỗi sống tới hết câu lệnh.
-                unsafe { operation.RenameItem(&shell_item(path)?, &HSTRING::from(name), None) }
-            })
-        })
-    }
-
     pub fn new_folder(&self, parent: &Path, name: &str) -> Outcome {
         self.run(KEEP_BOTH, true, |operation| {
             // SAFETY: chuỗi sống tới hết câu lệnh.
@@ -417,4 +408,19 @@ pub fn move_over_nothing(from: &Path, to: &Path) -> Result<()> {
             MOVE_FILE_FLAGS(0),
         )
     }
+}
+
+/// Đổi tên, tự thử lại nếu file đang bị giữ trong chốc lát.
+/// Không nhờ `IFileOperation::RenameItem`: khi Explorer đang ẩn đuôi file (mặc định của Windows),
+/// nó hiểu tên mới là tên chưa có đuôi, nên đổi `a.txt` thành `b.pdf` lại ra `b.pdf.txt`.
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    let mut result = move_over_nothing(from, to);
+    for wait in WAITS {
+        match &result {
+            Err(error) if is_passing(error.code()) => thread::sleep(wait),
+            _ => break,
+        }
+        result = move_over_nothing(from, to);
+    }
+    result
 }
