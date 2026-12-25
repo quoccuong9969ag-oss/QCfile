@@ -114,6 +114,8 @@ pub struct App {
     watch: Option<(PathBuf, Watch, Option<HDEVNOTIFY>)>,
     /// Các tên cần chọn sẵn sau lần đọc tới.
     select_next: Vec<OsString>,
+    /// Vừa tạo thư mục: mở sẵn ô đặt tên khi danh sách có nó.
+    name_next: bool,
     /// Số việc đang làm hoặc đang chờ.
     busy: usize,
     closing: bool,
@@ -217,6 +219,7 @@ pub fn run() -> Result<()> {
             run: 0,
             watch: None,
             select_next: Vec::new(),
+            name_next: false,
             busy: 0,
             closing: false,
             undo: None,
@@ -501,16 +504,22 @@ fn drain() {
                 fallback,
                 millis,
             } => {
-                with(|app| {
+                let name_it = with(|app| {
                     if run != app.run {
-                        return;
+                        return None;
                     }
                     if app.editing.is_some() {
                         app.stale = true;
-                    } else {
-                        app.listed(result, fallback, millis);
+                        return None;
                     }
+                    let made = app.name_next && app.busy == 0 && app.select_next.len() == 1;
+                    app.listed(result, fallback, millis);
+                    app.name_next &= !made;
+                    made.then_some(app.ui)
                 });
+                if let Some(Some(ui)) = name_it {
+                    list::edit_focused(ui);
+                }
             }
             Event::Changed(run) => {
                 with(|app| {
@@ -566,6 +575,9 @@ fn done(report: Report, undo: Option<String>, redo: Option<String>, clipboard: u
             .filter(|path| path.parent() == Some(&folder))
             .filter_map(|path| Some(path.file_name()?.to_owned()))
             .collect();
+        if report.created.is_empty() {
+            app.name_next = false;
+        }
         if !report.message.is_empty() {
             app.message = report.message.clone();
         }

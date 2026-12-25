@@ -69,9 +69,15 @@ jobs:
           $actual = (Get-Item "target/$env:TARGET/release/qcfile.exe").VersionInfo.FileVersion
           if ($actual -ne $expected) { throw "Lệch phiên bản: $actual, $expected" }
           if ($env:GITHUB_REF -like "refs/tags/*" -and $env:GITHUB_REF -ne "refs/tags/v$expected") { throw "Tag lệch phiên bản" }
-      - name: Mở, chụp và đóng cửa sổ
-        run: ./scripts/mo-thu.ps1
+      - name: Bấm thử như người dùng và đo tốc độ (chỉ trên máy ảo này)
+        timeout-minutes: 8
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ./scripts/bam-thu.ps1
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: giao-dien
           path: shots

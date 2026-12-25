@@ -46,6 +46,7 @@ impl App {
 
     /// Đã đổi thư mục hoặc đổi tab.
     fn arrived(&mut self) {
+        self.name_next = false;
         self.message.clear();
         self.show_tabs();
         self.mark_place();
@@ -274,7 +275,10 @@ pub fn run(command: Command) {
         }
         Command::NewFolder => {
             if can_edit(ui) {
-                with(|app| app.submit(Job::NewFolder(app.folder()), 0));
+                with(|app| {
+                    app.submit(Job::NewFolder(app.folder()), 0);
+                    app.name_next = true;
+                });
             }
         }
         Command::Zip => {

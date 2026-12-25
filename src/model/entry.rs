@@ -1,9 +1,6 @@
 //! Một dòng trong danh sách, cách sắp xếp và lọc.
 
-use std::{
-    cmp::Ordering,
-    ffi::{OsStr, OsString},
-};
+use std::ffi::{OsStr, OsString};
 
 use super::text::{fold, matches, natural};
 
@@ -113,17 +110,18 @@ pub fn arrange(entries: &[Entry], filter: &str, show_hidden: bool, sort: Sort) -
     rows.sort_by(|a, b| {
         let (a, b) = (&entries[*a as usize], &entries[*b as usize]);
         let order = match sort.column {
-            Column::Name => Ordering::Equal,
+            Column::Name => by_name(a, b),
             Column::Modified => a.modified.cmp(&b.modified),
             Column::Kind => a.extension().cmp(&b.extension()),
             Column::Size => a.size.cmp(&b.size),
-        }
-        .then_with(|| by_name(a, b));
+        };
         let order = if sort.descending {
             order.reverse()
         } else {
             order
         };
+        // Bằng nhau thì theo tên từ A tới Z, dù đang sắp giảm dần.
+        let order = order.then_with(|| by_name(a, b));
         b.is_dir().cmp(&a.is_dir()).then(order)
     });
     rows

@@ -1,0 +1,182 @@
+﻿# Mở app thật, bấm phím như người dùng, rồi xem ổ đĩa có đúng không. Có xóa file: chỉ chạy trên CI.
+param([string]$Exe = "target\x86_64-pc-windows-msvc\release\qcfile.exe", [string]$Out = "shots")
+$ErrorActionPreference = "Stop"
+if ($env:QCFILE_MAY_AO -ne "1") { throw "Chỉ chạy trên máy ảo" }
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class Win {
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr size, StringBuilder text);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr w, StringBuilder text, int size);
+    public static string Text(IntPtr w) { var b = new StringBuilder(600); SendMessageW(w, 13, (IntPtr)600, b); return b.ToString(); }
+}
+"@
+New-Item $Out -ItemType Directory -Force | Out-Null
+$exePath = (Resolve-Path $Exe).Path
+$root = Join-Path $env:RUNNER_TEMP "bam-thu"
+$env:QCFILE_DU_LIEU = Join-Path $root "du-lieu"
+$folder = Join-Path $root "thu"
+$other = Join-Path $folder "Kho"
+New-Item $env:QCFILE_DU_LIEU, $other -ItemType Directory -Force | Out-Null
+"che-do-thu=co`r`nthu-muc-thu=$folder`r`n" | Set-Content (Join-Path $env:QCFILE_DU_LIEU "cai-dat.txt") -NoNewline -Encoding utf8
+
+$script:app = $null
+function Status { [Win]::Text([Win]::FindWindowEx($script:app.MainWindowHandle, [IntPtr]::Zero, "msctls_statusbar32", $null)) }
+function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 15) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (& $Test)) {
+        if ($clock.Elapsed.TotalSeconds -gt $Seconds) {
+            Save-Shot "loi.png"
+            Get-ChildItem $folder -Recurse | ForEach-Object { "   có: $($_.FullName)" } | Out-Host
+            throw "Không thấy: $What. Trạng thái: $(Status)"
+        }
+        Start-Sleep -Milliseconds 20
+    }
+    "ĐẠT | $What ($([int]$clock.ElapsedMilliseconds) ms)" | Out-Host
+}
+function Save-Shot([string]$Name) {
+    $rect = New-Object Win+Rect
+    [Win]::GetWindowRect($script:app.MainWindowHandle, [ref]$rect) | Out-Null
+    $image = New-Object Drawing.Bitmap ([Math]::Max(1, $rect.Right - $rect.Left)), ([Math]::Max(1, $rect.Bottom - $rect.Top))
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    $dc = $graphics.GetHdc()
+    [Win]::PrintWindow($script:app.MainWindowHandle, $dc, 2) | Out-Null
+    $graphics.ReleaseHdc($dc)
+    $image.Save((Join-Path (Resolve-Path $Out) $Name))
+}
+function Press([byte[]]$Keys) {
+    [Win]::SetForegroundWindow($script:app.MainWindowHandle) | Out-Null
+    foreach ($key in $Keys) { [Win]::keybd_event($key, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 15 }
+    [array]::Reverse($Keys)
+    foreach ($key in $Keys) { [Win]::keybd_event($key, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 15 }
+    Start-Sleep -Milliseconds 120
+}
+function Type([string]$Text) { foreach ($letter in $Text.ToUpper().ToCharArray()) { Press @([byte]$letter) } }
+# Gõ tên để nhảy tới một dòng. Danh sách nhớ các chữ vừa gõ trong một giây, nên phải chờ.
+function Find([string]$Text) { Start-Sleep -Milliseconds 1300; Type $Text }
+function Open([string]$Path) {
+    $script:clock = [Diagnostics.Stopwatch]::StartNew()
+    $script:app = Start-Process $exePath -ArgumentList "`"$Path`"" -PassThru
+    while ($script:app.MainWindowHandle -eq 0) {
+        if ($script:clock.Elapsed.TotalSeconds -gt 15) { throw "Không thấy cửa sổ" }
+        Start-Sleep -Milliseconds 5; $script:app.Refresh()
+    }
+}
+function Close {
+    $script:app.CloseMainWindow() | Out-Null
+    if (-not $script:app.WaitForExit(8000)) { throw "Đóng cửa sổ mà app không thoát" }
+    if ($script:app.ExitCode -ne 0) { throw "Mã thoát $($script:app.ExitCode)" }
+}
+$Enter = 13; $Back = 8; $Delete = 46; $F2 = 113; $Ctrl = 17; $Shift = 16; $Escape = 27
+
+try {
+    1..3 | ForEach-Object { "noi dung $_" | Set-Content (Join-Path $folder "alpha$_.txt") }
+    "giu lai" | Set-Content (Join-Path $folder "beta.txt")
+    $a1 = Join-Path $folder "alpha1.txt"
+    Open $folder
+    Wait-For "danh sách hiện 5 mục" { (Status) -like "5 mục*" }
+    Start-Sleep -Milliseconds 500
+    Save-Shot "danh-sach.png"
+
+    Find "alpha1"
+    Press @($Delete)
+    Wait-For "Delete đưa file vào Thùng rác" { -not (Test-Path $a1) }
+    Wait-For "danh sách tự cập nhật" { (Status) -like "4 mục*" }
+    if ((Get-ChildItem $folder -File).Count -ne 3) { throw "Xóa nhầm file" }
+    Press @($Ctrl, 90)
+    Wait-For "Ctrl+Z lấy lại file" { Test-Path $a1 }
+    if ((Get-Content $a1) -ne "noi dung 1") { throw "Nội dung sai sau khi lấy lại" }
+    Wait-For "danh sách có lại 5 mục" { (Status) -like "5 mục*" }
+
+    Find "beta"
+    Press @($F2)
+    Type "gamma"
+    Press @($Enter)
+    Wait-For "F2 đổi phần tên, giữ đuôi" { Test-Path (Join-Path $folder "GAMMA.txt") }
+    Press @($Ctrl, 90)
+    Wait-For "Ctrl+Z trả tên cũ" { Test-Path (Join-Path $folder "beta.txt") }
+
+    Press @($Ctrl, $Shift, 78)
+    Wait-For "Ctrl+Shift+N tạo thư mục" { Test-Path (Join-Path $folder "Thư mục mới") }
+    Start-Sleep -Milliseconds 700
+    Type "moi"
+    Press @($Enter)
+    Wait-For "đặt tên ngay cho thư mục vừa tạo" { Test-Path (Join-Path $folder "moi") }
+    Start-Sleep -Milliseconds 500
+
+    Find "alpha2"
+    Press @($Ctrl, 67)
+    Find "kho"
+    Press @($Enter)
+    Wait-For "Enter mở thư mục Kho" { (Status) -like "0 mục*" }
+    Press @($Ctrl, 86)
+    Wait-For "Ctrl+C rồi Ctrl+V chép file" { Test-Path (Join-Path $other "alpha2.txt") }
+    if (-not (Test-Path (Join-Path $folder "alpha2.txt"))) { throw "Chép mà mất bản gốc" }
+    Wait-For "chép xong" { (Status) -like "1 mục*" }
+    Press @($Back)
+    Wait-For "Backspace về thư mục cha" { (Status) -like "6 mục*" }
+    Find "alpha3"
+    Press @($Ctrl, 88)
+    Find "kho"
+    Press @($Enter)
+    Wait-For "vào lại Kho" { (Status) -like "1 mục*" }
+    Press @($Ctrl, 86)
+    Wait-For "Ctrl+X rồi Ctrl+V chuyển file" { (Test-Path (Join-Path $other "alpha3.txt")) -and -not (Test-Path (Join-Path $folder "alpha3.txt")) }
+    if ((Get-Content (Join-Path $other "alpha3.txt")) -ne "noi dung 3") { throw "Nội dung sai sau khi chuyển" }
+    Wait-For "chuyển xong" { (Status) -like "2 mục*" }
+    Press @($Ctrl, 90)
+    Wait-For "Ctrl+Z trả file đã chuyển" { Test-Path (Join-Path $folder "alpha3.txt") }
+    Save-Shot "sau-khi-bam.png"
+    Close
+
+    # Ngoài thư mục thử thì không sửa được.
+    $outside = Join-Path $root "ngoai"
+    New-Item $outside -ItemType Directory -Force | Out-Null
+    "x" | Set-Content (Join-Path $outside "cam.txt")
+    Open $outside
+    Wait-For "mở thư mục ngoài vùng thử" { (Status) -like "1 mục*" }
+    Find "cam"
+    Press @($Delete)
+    Start-Sleep -Seconds 1
+    Save-Shot "bi-chan.png"
+    if (-not (Test-Path (Join-Path $outside "cam.txt"))) { throw "Chế độ thử không chặn" }
+    "ĐẠT | chế độ thử chặn xóa ở ngoài" | Out-Host
+    Press @($Escape)
+    Start-Sleep -Milliseconds 300
+    Close
+
+    # Đo tốc độ.
+    $many = Join-Path $root "nhieu"
+    [IO.Directory]::CreateDirectory($many) | Out-Null
+    foreach ($i in 1..20000) { [IO.File]::WriteAllText("$many\Hóa đơn số $i.txt", "") }
+    foreach ($pair in @(@("ít file", $folder, "* mục*"), @("20.000 file", $many, "20.000 mục*"))) {
+        $times = foreach ($run in 1..3) {
+            Open $pair[1]
+            $shown = $script:clock.ElapsedMilliseconds
+            while ((Status) -notlike $pair[2]) { Start-Sleep -Milliseconds 5; if ($script:clock.Elapsed.TotalSeconds -gt 20) { throw "Không hiện đủ $($pair[0])" } }
+            $ready = $script:clock.ElapsedMilliseconds
+            Start-Sleep -Seconds 1
+            $script:app.Refresh()
+            $before = $script:app.TotalProcessorTime.TotalMilliseconds
+            Start-Sleep -Seconds 2
+            $script:app.Refresh()
+            $idle = $script:app.TotalProcessorTime.TotalMilliseconds - $before
+            $memory = $script:app.PrivateMemorySize64 / 1MB
+            if ($run -eq 3 -and $pair[0] -ne "ít file") { Save-Shot "nhieu-file.png" }
+            Close
+            "ĐO | $($pair[0]), lần ${run}: cửa sổ $shown ms, đủ danh sách $ready ms, RAM riêng $('{0:N1}' -f $memory) MB, CPU khi đứng yên $idle ms trong 2 giây"
+        }
+        $times | Out-Host
+        $times | ForEach-Object { "- $_" } | Out-File $env:GITHUB_STEP_SUMMARY -Append
+    }
+    "ĐO | exe {0:N0} KB" -f ((Get-Item $exePath).Length / 1KB) | Out-Host
+} finally {
+    if ($script:app -and -not $script:app.HasExited) { $script:app.Kill() }
+}

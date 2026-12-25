@@ -13,8 +13,9 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, DestroyMenu, EN_CHANGE, GetClientRect, GetCursorPos,
                 GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-                MSG, SetMenuDefaultItem, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-                WM_KEYDOWN, WM_MBUTTONUP, WM_SYSKEYDOWN,
+                MSG, SetMenuDefaultItem, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
+                TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, WM_KEYDOWN, WM_MBUTTONUP,
+                WM_SYSKEYDOWN,
             },
         },
     },
@@ -177,11 +178,14 @@ impl Popup {
         let _ = unsafe { AppendMenuW(self.0, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     fn show(&self, window: HWND, at: POINT) -> Option<Command> {
+        self.show_as(window, at, TPM_LEFTALIGN)
+    }
+    fn show_as(&self, window: HWND, at: POINT, align: TRACK_POPUP_MENU_FLAGS) -> Option<Command> {
         // SAFETY: menu và cửa sổ còn sống.
         let id = unsafe {
             TrackPopupMenu(
                 self.0,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                align | TPM_RETURNCMD | TPM_RIGHTBUTTON,
                 at.x,
                 at.y,
                 None,
@@ -369,10 +373,10 @@ pub fn main_menu() {
     // SAFETY: `area` là biến cục bộ.
     let _ = unsafe { GetWindowRect(ui.menu, &mut area) };
     let at = POINT {
-        x: area.left,
+        x: area.right,
         y: area.bottom,
     };
-    if let Some(command) = menu.show(ui.window, at) {
+    if let Some(command) = menu.show_as(ui.window, at, TPM_RIGHTALIGN) {
         actions::run(command);
     }
 }
