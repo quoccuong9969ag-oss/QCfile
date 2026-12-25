@@ -437,11 +437,8 @@ fn powershell(command: &str) {
         .args(["-NoProfile", "-Command", command])
         .output()
         .unwrap();
-    assert!(
-        done.status.success(),
-        "{}",
-        String::from_utf8_lossy(&done.stderr)
-    );
+    let said = [done.stdout, done.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
+    assert!(done.status.success() && said[1].is_empty(), "{said:?}");
 }
 
 #[test]
@@ -479,6 +476,8 @@ fn zip_khop_voi_windows() {
     fs::copy(&zip, lab.at("app.zip")).unwrap();
     let root = lab.0.display();
     powershell(&format!("Expand-Archive '{root}\\app.zip' '{root}\\ps'"));
+    let shown: Vec<String> = lab.list().into_keys().collect();
+    assert!(lab.at(r"ps\Hồ sơ").is_dir(), "{shown:?}");
     same(lab.at(r"ps\Hồ sơ"));
     powershell(&format!(
         "Compress-Archive '{root}\\ps\\*' '{root}\\ps.zip'"
