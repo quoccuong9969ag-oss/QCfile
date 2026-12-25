@@ -1,7 +1,7 @@
 # Kế hoạch app Quản lý file
 
 Tên tạm trong file này: **QCfile** (`qcfile.exe`). 
-Ngày lập: 25/12/2026. Trạng thái: đang làm giai đoạn 0.
+Ngày lập: 25/12/2026. Trạng thái: xong giai đoạn 0 tới 6 (bản 0.8.0), chờ giai đoạn 7 trên máy của chủ dự án.
 
 - **Phần A** viết cho chủ dự án, đọc khoảng 3 phút.
 - **Phần B** là chỉ dẫn cho AI viết code. AI không cần biết gì ngoài file này và các repo được nêu.
@@ -454,7 +454,7 @@ Xong thì báo: mục [CKT] nào đúng, mục nào sai, và mình cần thử g
 - Crate `zip`: https://docs.rs/zip/latest/zip/read/struct.ZipArchive.html
 - Phí GitHub Actions: https://docs.github.com/en/billing/concepts/product-billing/github-actions
 
-## B15. Kết quả giai đoạn 0
+## B15. Những điều đã thử trên Windows
 
 Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows Server), bằng `tests/ifileoperation.rs`. **Chưa chạy trên Windows 10.** Mỗi lần CI chạy đều thử lại.
 
@@ -469,3 +469,26 @@ Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows S
 | Tên `foo.` | **Nguy hiểm thật:** lệnh xóa `foo.` xóa mất `foo` vào Thùng rác | Giữ quyết định từ chối các tên này |
 | Xóa junction hoặc thư mục chứa junction | File ở thư mục đích còn nguyên | Không |
 | Hết chỗ giữa chừng khi chuyển sang ổ khác | File nào cũng còn đủ một bản. Windows vẫn trả "thành công" | Phải xem mã từng mục, xem B6 |
+| Thùng rác bị tắt trong cài đặt | Cờ thiếu, app dừng được và hỏi | Không |
+| **File hoặc lượt xóa lớn hơn Thùng rác** | **Nguy hiểm thật:** cờ vẫn có, `PreDeleteItem` không nhận ra, Windows xóa hẳn mà không hỏi | App tự so cỡ với `MaxCapacity` trong registry (`volume::bin_size`), cộng dồn cả lượt, rồi hỏi. Ổ chưa có cài đặt thì đoán khoảng 4 tới 5% cỡ ổ |
+| Đổi `a.txt` thành `b.pdf` bằng `RenameItem` | Tên mới không tới được; đổi bằng `MoveFileExW` thì đúng | Đổi tên bằng `MoveFileExW` không cờ: không ghi đè, giữ đúng tên |
+| Hoàn tác ngay sau khi chép | Đôi khi "thiếu quyền", nhiều khả năng do app khác giữ thư mục trong chốc lát | Tự thử lại vài lần, tối đa khoảng 1,6 giây |
+
+### Số đo
+Đo bằng `scripts/bam-thu.ps1` trên máy ảo `windows-latest` của GitHub ngày 25/12/2026, ba lần, bản release. Máy yếu sẽ chậm hơn.
+
+| Chỉ số | Mục tiêu | Đo được |
+|---|---|---|
+| Mở app tới khi thấy đủ danh sách | ≤ 0,5 giây | 0,08 tới 0,09 giây |
+| Mở app vào thư mục 20.000 file | ≤ 1 giây | 0,11 giây |
+| Lọc 20.000 dòng, bản debug | ≤ 50 ms | 19 tới 21 ms |
+| RAM riêng | ≤ 30 MB (3 tab) | 4,6 MB; 9,7 MB với 20.000 file (1 tab) |
+| CPU khi rảnh | 0% | 0 ms trong 2 giây |
+| Cỡ exe | ≤ 3 MB | 1,3 MB |
+
+## B16. Khác với kế hoạch và phần chưa làm
+
+- Thanh địa chỉ là ô gõ, chưa phải dãy thư mục bấm được.
+- Lối tắt `.lnk` tới thư mục mở bằng Explorer.
+- Vùng thử của bản debug tắt được như bản thường, vì bài thử đã dùng thư mục tạm riêng.
+- Chưa thử: Windows 10, USB thật, ổ mạng thật, OneDrive, màn hình nhiều mức phóng to, máy yếu.

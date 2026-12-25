@@ -8,12 +8,16 @@ use std::{env, fs, path::Path, process::Command, thread, time::Duration};
 use chung::{Answers, Lab, disk, engine};
 use qcfile::ops::{Choice, Job};
 
-const COUNT: usize = 80;
-const SIZE: usize = 4 << 20;
+const COUNT: usize = 2000;
+const SIZE: usize = 128 << 10;
 
-fn image(command: &str) -> bool {
+/// Chạy một lệnh với ổ ảo; `before` là phần chạy trước, trong cùng PowerShell.
+fn image(command: &str, before: &str) -> bool {
     let file = Path::new(&env::var("RUNNER_TEMP").unwrap()).join("QC_DISK_NTFS.vhdx");
-    let script = format!("{command}-DiskImage -ImagePath '{}'", file.display());
+    let script = format!(
+        "{before} {command}-DiskImage -ImagePath '{}'",
+        file.display()
+    );
     let done = Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
         .env_remove("PSModulePath")
@@ -23,10 +27,14 @@ fn image(command: &str) -> bool {
     done.status.success()
 }
 
+fn fill(index: usize) -> u8 {
+    (index % 251) as u8 + 1
+}
+
 /// File thứ `index` còn nguyên ở thư mục này không.
 fn is_whole(folder: &Path, index: usize) -> bool {
     fs::read(folder.join(format!("{index}.bin")))
-        .is_ok_and(|data| data.len() == SIZE && data.iter().all(|byte| *byte == index as u8 + 1))
+        .is_ok_and(|data| data.len() == SIZE && data.iter().all(|byte| *byte == fill(index)))
 }
 
 #[test]
@@ -36,25 +44,26 @@ fn thao_o_giua_chung() {
     let far = disk("QC_DISK_NTFS");
     let source = lab.folder("nguon");
     for index in 0..COUNT {
-        fs::write(
-            source.join(format!("{index}.bin")),
-            vec![index as u8 + 1; SIZE],
-        )
-        .unwrap();
+        fs::write(source.join(format!("{index}.bin")), vec![fill(index); SIZE]).unwrap();
     }
     let target = far.join("nguon");
-    let seen = target.clone();
-    let pulling = thread::spawn(move || {
-        while fs::read_dir(&seen).map_or(0, Iterator::count) < 3 {
-            thread::sleep(Duration::from_millis(1));
-        }
-        image("Dismount")
-    });
+    // PowerShell khởi động chậm: cho nó sẵn sàng trước, rồi nó tự tháo khi thấy đã chép được ít file.
+    let ready = lab.at("san-sang");
+    let before = format!(
+        "Import-Module Storage; Set-Content '{0}' x; \
+         while (-not [IO.Directory]::Exists('{1}') -or [IO.Directory]::GetFiles('{1}').Length -lt 50) {{}};",
+        ready.display(),
+        target.display()
+    );
+    let pulling = thread::spawn(move || image("Dismount", &before));
+    while !ready.exists() {
+        thread::sleep(Duration::from_millis(20));
+    }
     let mut app = engine(&[], Answers::new(Choice::KeepBoth));
     let report = app.run(Job::Move(vec![source.clone()], far.clone()));
     let pulled = pulling.join().unwrap();
     println!("CKT | tháo ổ giữa chừng | tháo được: {pulled}, {report:?}");
-    assert!(image("Mount"));
+    assert!(image("Mount", ""));
     for _ in 0..100 {
         if far.exists() {
             break;
@@ -69,7 +78,8 @@ fn thao_o_giua_chung() {
     assert!(lost.is_empty());
     assert!(pulled);
     assert!(
-        at_source == 0 || !report.problems.is_empty(),
-        "còn sót mà không báo"
+        at_source > 0,
+        "ổ bị tháo quá muộn, bài thử chưa nói lên điều gì"
     );
+    assert!(!report.problems.is_empty(), "còn sót mà không báo");
 }
