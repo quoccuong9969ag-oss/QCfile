@@ -435,6 +435,8 @@ fn nhat_ky_viec_do_dang() {
 fn powershell(command: &str) {
     let done = Command::new("powershell")
         .args(["-NoProfile", "-Command", command])
+        // CI chạy trong PowerShell 7; để lại biến này thì bản 5 nạp nhầm module của bản 7.
+        .env_remove("PSModulePath")
         .output()
         .unwrap();
     let said = [done.stdout, done.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());

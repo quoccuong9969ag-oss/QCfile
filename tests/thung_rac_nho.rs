@@ -20,6 +20,7 @@ fn set(letter: char, name: &str, value: u32) {
     );
     let done = Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
+        .env_remove("PSModulePath")
         .output()
         .unwrap();
     println!(
