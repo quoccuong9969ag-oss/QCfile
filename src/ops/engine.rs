@@ -4,6 +4,7 @@ use std::{
     fs,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
+    thread,
 };
 
 use windows::Win32::Foundation::E_ABORT;
@@ -11,7 +12,7 @@ use windows::Win32::Foundation::E_ABORT;
 use super::{
     Ask, Forever, Job, Report, Target, Why, gate,
     own::Journal,
-    shell::{Shell, move_over_nothing},
+    shell::{Shell, WAITS, is_locked, is_passing, move_over_nothing},
     transfer, undo, zip,
 };
 use crate::{
@@ -222,10 +223,12 @@ impl<A: Ask> Engine<A> {
         let journal = Journal::start(WORK, &pairs);
         let mut log = Vec::new();
         let mut waiting = items.to_vec();
+        let mut waits = WAITS.iter();
         while !waiting.is_empty() {
             let outcome = self.shell.recycle(&waiting);
             let mut left = Vec::new();
             let mut locked = Vec::new();
+            let mut soon = Vec::new(); // Tự thử lại sau chốc lát, chưa làm phiền người dùng.
             let mut moved_on = false;
             for path in waiting {
                 match outcome.of(&path) {
@@ -257,7 +260,9 @@ impl<A: Ask> Engine<A> {
                     }
                     Some(event) => {
                         moved_on = true;
-                        if is_locked(event.code) {
+                        if is_passing(event.code) && waits.len() > 0 {
+                            soon.push(path);
+                        } else if is_locked(event.code) {
                             locked.push(path);
                         } else {
                             let reason = explain(event.code);
@@ -288,6 +293,12 @@ impl<A: Ask> Engine<A> {
                     log.push((path.clone(), PathBuf::new(), reason.clone()));
                     result.problems.push((path, reason.clone()));
                 }
+            }
+            if !soon.is_empty()
+                && let Some(wait) = waits.next()
+            {
+                thread::sleep(*wait);
+                left.extend(soon);
             }
             waiting = left;
         }
@@ -405,13 +416,6 @@ pub(super) fn refused(what: &str, reason: String) -> Report {
         problems: vec![reason],
         ..Default::default()
     }
-}
-
-fn is_locked(code: windows::core::HRESULT) -> bool {
-    matches!(
-        code.0 as u32,
-        0x8007_0020 | 0x8007_0021 | 0x8027_0027 | 0x8027_0028
-    )
 }
 
 /// Vài file đầu để hỏi app nào đang mở; thư mục thì lấy file bên trong.

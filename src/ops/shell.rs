@@ -3,6 +3,8 @@
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use windows::{
@@ -208,6 +210,25 @@ impl Outcome {
     }
 }
 
+pub const WAITS: [Duration; 4] = [
+    Duration::from_millis(50),
+    Duration::from_millis(150),
+    Duration::from_millis(400),
+    Duration::from_millis(1000),
+];
+
+/// Lỗi có thể tự hết sau chốc lát: đang được mở, hoặc thư mục có file bên trong đang được mở.
+pub fn is_passing(code: HRESULT) -> bool {
+    is_locked(code) || matches!(code.0 as u32, 0x8007_0005 | 0x8027_0021)
+}
+
+pub fn is_locked(code: HRESULT) -> bool {
+    matches!(
+        code.0 as u32,
+        0x8007_0020 | 0x8007_0021 | 0x8027_0027 | 0x8027_0028
+    )
+}
+
 /// Nơi hiện hộp tiến độ và báo lỗi của Windows. `None`: chạy im lặng, dành cho bài thử.
 #[derive(Clone, Copy)]
 pub struct Shell {
@@ -253,6 +274,22 @@ impl Shell {
         }
     }
 
+    /// Bộ lập chỉ mục hay phần mềm diệt virus có thể giữ thư mục trong chốc lát. Khi có cửa sổ,
+    /// Windows hiện nút Thử lại; khi chạy im lặng thì tự thử lại vài lần, nếu chưa mục nào đổi.
+    fn patiently(&self, work: impl Fn() -> Outcome) -> Outcome {
+        let mut outcome = work();
+        for wait in WAITS {
+            let untouched = !outcome.events.is_empty()
+                && outcome.events.iter().all(|event| is_passing(event.code));
+            if self.owner.is_some() || !untouched {
+                break;
+            }
+            thread::sleep(wait);
+            outcome = work();
+        }
+        outcome
+    }
+
     /// Chép hoặc chuyển nhiều mục vào `folder`. `name` là tên mới, `None` là giữ tên.
     pub fn transfer(
         &self,
@@ -260,18 +297,20 @@ impl Shell {
         folder: &Path,
         is_move: bool,
     ) -> Outcome {
-        self.run(KEEP_BOTH, true, |operation| {
-            let folder = shell_item(folder)?;
-            for (path, name) in items {
-                Self::queue(
-                    operation,
-                    &shell_item(path)?,
-                    &folder,
-                    name.as_deref(),
-                    is_move,
-                )?;
-            }
-            Ok(())
+        self.patiently(|| {
+            self.run(KEEP_BOTH, true, |operation| {
+                let folder = shell_item(folder)?;
+                for (path, name) in items {
+                    Self::queue(
+                        operation,
+                        &shell_item(path)?,
+                        &folder,
+                        name.as_deref(),
+                        is_move,
+                    )?;
+                }
+                Ok(())
+            })
         })
     }
 
@@ -298,8 +337,10 @@ impl Shell {
 
     /// Chuyển một mục Windows đã trao, dùng để lấy lại từ Thùng rác.
     pub fn bring_back(&self, item: &IShellItem, folder: &Path, name: &str) -> Outcome {
-        self.run(KEEP_BOTH | FOF_SILENT, true, |operation| {
-            Self::queue(operation, item, &shell_item(folder)?, Some(name), true)
+        self.patiently(|| {
+            self.run(KEEP_BOTH | FOF_SILENT, true, |operation| {
+                Self::queue(operation, item, &shell_item(folder)?, Some(name), true)
+            })
         })
     }
 
@@ -341,9 +382,11 @@ impl Shell {
     }
 
     pub fn rename(&self, path: &Path, name: &str) -> Outcome {
-        self.run(KEEP_BOTH, true, |operation| {
-            // SAFETY: chuỗi sống tới hết câu lệnh.
-            unsafe { operation.RenameItem(&shell_item(path)?, &HSTRING::from(name), None) }
+        self.patiently(|| {
+            self.run(KEEP_BOTH, true, |operation| {
+                // SAFETY: chuỗi sống tới hết câu lệnh.
+                unsafe { operation.RenameItem(&shell_item(path)?, &HSTRING::from(name), None) }
+            })
         })
     }
 
