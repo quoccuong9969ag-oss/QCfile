@@ -148,7 +148,8 @@ try {
     Save-Shot "bi-chan.png"
     if (-not (Test-Path (Join-Path $outside "cam.txt"))) { throw "Chế độ thử không chặn" }
     "ĐẠT | chế độ thử chặn xóa ở ngoài" | Out-Host
-    Press @($Escape)
+    # Hộp báo lỗi đang ở trên cùng: bấm thẳng vào nó, không đưa cửa sổ chính lên.
+    foreach ($up in 0, 2) { [Win]::keybd_event($Escape, 0, $up, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 300
     Close
 
