@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  TARGET: x86_64-pc-windows-msvc
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --target $env:TARGET --all-targets -- -D warnings
+      - run: cargo test --locked --target $env:TARGET
+      - name: Tạo hai ổ đĩa ảo
+        run: ./scripts/tao-o-ao.ps1
+      - name: Thử IFileOperation (chỉ trên máy ảo này)
+        timeout-minutes: 10
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          cargo test --locked --target $env:TARGET --test ifileoperation -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
+          $code = $LASTEXITCODE
+          "| Mục | Kết quả |`n|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Select-String "^.*CKT \| (.*)$" ckt.log | ForEach-Object { "| $($_.Matches[0].Groups[1].Value) |" } | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          exit $code
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked --release --target $env:TARGET
+      - name: Phiên bản trong exe khớp Cargo.toml và tag
+        run: |
+          $expected = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $actual = (Get-Item "target/$env:TARGET/release/qcfile.exe").VersionInfo.FileVersion
+          if ($actual -ne $expected) { throw "Lệch phiên bản: $actual, $expected" }
+          if ($env:GITHUB_REF -like "refs/tags/*" -and $env:GITHUB_REF -ne "refs/tags/v$expected") { throw "Tag lệch phiên bản" }
+      - name: Mở, chụp và đóng cửa sổ
+        run: ./scripts/mo-thu.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: giao-dien
+          path: shots
+      - name: Tạo mã SHA-256
+        run: |
+          New-Item dist -ItemType Directory | Out-Null
+          Copy-Item "target/$env:TARGET/release/qcfile.exe" dist
+          $hash = (Get-FileHash dist/qcfile.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  qcfile.exe" | Out-File dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qcfile
+          path: dist
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: qcfile
+          path: dist
+      - name: Đưa exe lên Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Bản phát hành có thể đã được tạo trên trang GitHub; khi đó chỉ thêm file.
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:GITHUB_REF_NAME --verify-tag --title $env:GITHUB_REF_NAME --notes "Xem CHANGELOG.md."
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          gh release upload $env:GITHUB_REF_NAME dist/qcfile.exe dist/SHA256SUMS.txt
