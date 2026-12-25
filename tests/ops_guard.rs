@@ -50,7 +50,8 @@ fn violations(name: &str, code: &str) -> Vec<String> {
 
 /// Bộ theo dõi mở thư mục chỉ với quyền đọc danh sách.
 fn is_known_reader(path: &Path, found: &str) -> bool {
-    path.ends_with("src/list/watch.rs") && found.ends_with("OpenOptions")
+    path.ends_with("src/list/watch.rs")
+        && (found.ends_with("OpenOptions") || found.ends_with("File::options"))
 }
 
 fn rust_files(folder: &Path, found: &mut Vec<PathBuf>) {
