@@ -297,6 +297,7 @@ fn move_item(from: &IShellItem, to: &Path, name: Option<&str>) -> Outcome {
 
 // ---------- Thư mục nháp ----------
 
+/// Đường dẫn con luôn viết bằng `\`: `SHCreateItemFromParsingName` từ chối dấu `/`.
 /// Thư mục mới tạo cho một bài thử; chỉ xóa đúng thư mục đó khi xong.
 struct Lab(PathBuf);
 
@@ -412,15 +413,15 @@ fn b_lay_lai_khi_ten_da_bi_chiem() {
 #[ignore = "chỉ chạy trên máy ảo"]
 fn c_thu_muc_nhieu_file() {
     let lab = Lab::new("thu-muc");
-    for name in ["cay/1.txt", "cay/2.txt", "cay/con/3.txt"] {
+    for name in [r"cay\1.txt", r"cay\2.txt", r"cay\con\3.txt"] {
         lab.file(name, name);
     }
     let target = lab.folder("dich");
     let copied = copy(&lab.0.join("cay"), &target);
     report("Chép thư mục 3 file: báo", &copied.summary());
     assert_eq!(
-        read(target.join("cay/con/3.txt")).as_deref(),
-        Some("cay/con/3.txt")
+        read(target.join(r"cay\con\3.txt")).as_deref(),
+        Some(r"cay\con\3.txt")
     );
 
     let second = lab.folder("dich2");
@@ -438,8 +439,8 @@ fn c_thu_muc_nhieu_file() {
         .expect("không có mục Thùng rác cho thư mục");
     move_item(&binned, &second, Some("cay"));
     assert_eq!(
-        read(second.join("cay/con/3.txt")).as_deref(),
-        Some("cay/con/3.txt")
+        read(second.join(r"cay\con\3.txt")).as_deref(),
+        Some(r"cay\con\3.txt")
     );
     report("Lấy lại cả thư mục", "đủ file, đúng nội dung");
 }
@@ -448,8 +449,8 @@ fn c_thu_muc_nhieu_file() {
 #[ignore = "chỉ chạy trên máy ảo"]
 fn d_trung_ten_khong_ghi_de() {
     let lab = Lab::new("trung-ten");
-    let file = lab.file("nguon/bao-cao.txt", "moi");
-    lab.file("dich/bao-cao.txt", "cu");
+    let file = lab.file(r"nguon\bao-cao.txt", "moi");
+    lab.file(r"dich\bao-cao.txt", "cu");
     let target = lab.0.join("dich");
     let done = copy(&file, &target);
     report("Chép trùng tên: báo", &done.summary());
@@ -462,15 +463,15 @@ fn d_trung_ten_khong_ghi_de() {
         "tên báo về không đúng"
     );
 
-    lab.file("nguon/thu/x.txt", "x-moi");
-    lab.file("dich/thu/x.txt", "x-cu");
-    let done = copy(&lab.0.join("nguon/thu"), &target);
+    lab.file(r"nguon\thu\x.txt", "x-moi");
+    lab.file(r"dich\thu\x.txt", "x-cu");
+    let done = copy(&lab.0.join(r"nguon\thu"), &target);
     report("Chép thư mục trùng tên: báo", &done.summary());
     report(
         "Chép thư mục trùng tên: có",
         &format!("{:?}", names(&target)),
     );
-    assert_eq!(read(target.join("thu/x.txt")).as_deref(), Some("x-cu"));
+    assert_eq!(read(target.join(r"thu\x.txt")).as_deref(), Some("x-cu"));
 }
 
 #[test]
@@ -552,13 +553,15 @@ fn f_ten_ket_thuc_bang_dau_cham() {
         "Tên `foo.`: xóa bằng đường dẫn thường",
         &format!("còn lại (foo, foo.)={:?} {}", state(), done.summary()),
     );
+    // Đúng là nguy hiểm: xóa `foo.` mà mất `foo`. App phải từ chối tên này trước khi gọi Windows.
+    assert_eq!(state(), (None, Some("foo cham".to_owned())));
 }
 
 #[test]
 #[ignore = "chỉ chạy trên máy ảo"]
 fn g_xoa_junction_khong_dung_dich() {
     let lab = Lab::new("junction");
-    let guard = lab.file("ngoai/canh.txt", "phai con");
+    let guard = lab.file(r"ngoai\canh.txt", "phai con");
     let link = lab.folder("trong").join("lien-ket");
     let made = Command::new("cmd")
         .args(["/c", "mklink", "/J"])
@@ -599,6 +602,7 @@ fn h_noi_khong_co_thung_rac() {
         &format!("còn file={} {}", file.exists(), refused.summary()),
     );
     assert!(file.exists(), "file mất dù app đã từ chối");
+    assert!(refused.of("pre-delete").iter().all(|e| !recycles(e.flags)));
 
     let done = perform(FOFX_RECYCLEONDELETE, false, |op| unsafe {
         op.DeleteItem(&item(&shared)?, None)
@@ -624,21 +628,28 @@ fn i_chuyen_sang_o_khac() {
     for (label, name) in [("NTFS", "QC_DISK_NTFS"), ("FAT32", "QC_DISK_FAT32")] {
         let lab = Lab::new(&format!("khac-o-{label}"));
         let target = Lab::inside(&disk(name), "dich");
-        lab.file("cay/1.txt", "mot");
-        lab.file("cay/con/2.txt", "hai");
+        lab.file(r"cay\1.txt", "mot");
+        lab.file(r"cay\con\2.txt", "hai");
         let done = move_item(&item(lab.0.join("cay")).unwrap(), &target.0, None);
         report(&format!("Chuyển sang ổ {label}: báo"), &done.summary());
-        assert_eq!(read(target.0.join("cay/con/2.txt")).as_deref(), Some("hai"));
+        assert_eq!(
+            read(target.0.join(r"cay\con\2.txt")).as_deref(),
+            Some("hai")
+        );
         assert!(!lab.0.join("cay").exists());
 
-        let file = target.0.join("cay/1.txt");
+        let file = target.0.join(r"cay\1.txt");
         let done = recycle(&file);
         report(
             &format!("Xóa trên ổ {label}"),
             &format!("còn file={} {}", file.exists(), done.summary()),
         );
         let binned = done.of("delete").first().and_then(|e| e.created.clone());
-        assert!(file.exists() || binned.is_some(), "mất hẳn mà không báo");
+        let kept = |i: IShellItem| read(path_of(&i)).as_deref() == Some("mot");
+        assert!(
+            file.exists() || binned.is_some_and(kept),
+            "mất hẳn mà không báo"
+        );
     }
 }
 
