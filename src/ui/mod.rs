@@ -459,8 +459,10 @@ extern "system" fn window_proc(
                         }
                     });
                     // Trả con trỏ gõ về chỗ cũ; chỗ cũ không còn (ô đổi tên) thì về danh sách.
+                    // Đang đổi tên tại chỗ thì để yên: lấy mất con trỏ gõ là ô đổi tên đóng lại.
                     let last = LAST_FOCUS.get();
-                    if last.is_invalid() || SetFocus(Some(last)).is_err() {
+                    let editing = with(|app| app.editing.is_some()) != Some(false);
+                    if !editing && (last.is_invalid() || SetFocus(Some(last)).is_err()) {
                         with(|app| app.ui.focus_list());
                     }
                 }

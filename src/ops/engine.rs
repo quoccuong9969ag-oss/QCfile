@@ -18,7 +18,7 @@ use super::{
 use crate::{
     list::tree::{Measure, walk},
     model::{names, rules::Rules},
-    win::{explain, explain_io, holders::holders, item_path, verbatim},
+    win::{explain, explain_io, holders::holders, item_path, verbatim, volume},
 };
 
 pub struct Engine<A: Ask> {
@@ -209,10 +209,15 @@ impl<A: Ask> Engine<A> {
         if items.is_empty() {
             return result;
         }
+        let (items, too_big) = fit_in_bin(items);
+        result.no_bin = too_big;
+        if items.is_empty() {
+            return result;
+        }
         let pairs: Vec<_> = items.iter().map(|p| (p.clone(), PathBuf::new())).collect();
         let journal = Journal::start(WORK, &pairs);
         let mut log = Vec::new();
-        let mut waiting = items.to_vec();
+        let mut waiting = items;
         let mut waits = WAITS.iter();
         while !waiting.is_empty() {
             let outcome = self.shell.recycle(&waiting);
@@ -396,6 +401,28 @@ impl<A: Ask> Engine<A> {
             Err("đã thay đổi từ lúc bạn chọn; bấm F5 rồi thử lại".into())
         }
     }
+}
+
+/// Tách các mục mà Thùng rác không chứa nổi. Tính dồn cả lượt: Thùng rác đầy thì Windows bỏ hẳn
+/// các mục cũ nhất, có thể là mục vừa xóa trong chính lượt này.
+fn fit_in_bin(items: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    const CLUSTER: u64 = 4096;
+    let mut room: Vec<(PathBuf, u64)> = Vec::new();
+    items.iter().cloned().partition(|path| {
+        let size = measure(std::slice::from_ref(path));
+        let need = size.bytes + (size.files + size.folders) * CLUSTER;
+        let root = volume::root(path).unwrap_or_default();
+        let at = room.iter().position(|(known, _)| *known == root);
+        let at = at.unwrap_or_else(|| {
+            room.push((root, volume::bin_size(path)));
+            room.len() - 1
+        });
+        let fits = need < room[at].1;
+        if fits {
+            room[at].1 -= need;
+        }
+        fits
+    })
 }
 
 pub(super) fn exists(path: &Path) -> bool {

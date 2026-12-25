@@ -3,11 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use windows::{
-    Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
-        GetVolumePathNameW,
+    Win32::{
+        Storage::FileSystem::{
+            GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+            GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+        },
+        System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
     },
-    core::HSTRING,
+    core::{HSTRING, w},
 };
 
 use super::from_wide;
@@ -57,6 +60,51 @@ pub fn largest_file(path: &Path) -> u64 {
     } else {
         u64::MAX
     }
+}
+
+/// Cỡ của Thùng rác trên ổ chứa `path`. Mục lớn hơn cỡ này bị Windows xóa hẳn mà không báo trước
+/// cho app (PLAN.md, B15), nên phải tự so.
+pub fn bin_size(path: &Path) -> u64 {
+    const GB: u64 = 1 << 30;
+    let Some(root) = root(path) else {
+        return 0;
+    };
+    let mut buffer = [0; 64];
+    // SAFETY: vùng nhớ cục bộ, độ dài do slice mang theo.
+    let named = unsafe { GetVolumeNameForVolumeMountPointW(&wide(&root), &mut buffer) };
+    let name = from_wide(&buffer).to_string_lossy().into_owned();
+    let id = name
+        .find('{')
+        .zip(name.find('}'))
+        .map(|(from, to)| &name[from..=to]);
+    if let Some(id) = id.filter(|_| named.is_ok()) {
+        let key =
+            format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{id}");
+        let mut megabytes = 0u32;
+        let mut length = size_of::<u32>() as u32;
+        // SAFETY: đọc một số DWORD vào biến cục bộ, cỡ truyền đúng.
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key),
+                w!("MaxCapacity"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&raw mut megabytes).cast()),
+                Some(&mut length),
+            )
+        };
+        if read.is_ok() {
+            return u64::from(megabytes) << 20;
+        }
+    }
+    // Chưa có cài đặt cho ổ này: đoán theo cỡ ổ, thà hỏi thừa còn hơn mất file.
+    let mut total = 0;
+    // SAFETY: `total` là biến cục bộ.
+    if unsafe { GetDiskFreeSpaceExW(&wide(&root), None, Some(&mut total), None) }.is_err() {
+        return 0;
+    }
+    total.min(40 * GB) / 20 + total.saturating_sub(40 * GB) / 25
 }
 
 #[derive(Clone, Debug)]

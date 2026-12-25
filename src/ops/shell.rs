@@ -14,8 +14,8 @@ use windows::{
         System::Com::{CLSCTX_ALL, CoCreateInstance},
         UI::Shell::{
             FILEOPERATION_FLAGS, FOF_NO_UI, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
-            FOF_RENAMEONCOLLISION, FOF_SILENT, FOFX_PRESERVEFILEEXTENSIONS, FOFX_RECYCLEONDELETE,
-            FileOperation, IFileOperation, IFileOperationProgressSink,
+            FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_PRESERVEFILEEXTENSIONS,
+            FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IFileOperationProgressSink,
             IFileOperationProgressSink_Impl, IShellItem, TSF_DELETE_RECYCLE_IF_POSSIBLE,
         },
     },
@@ -360,7 +360,12 @@ impl Shell {
     /// Đưa vào Thùng rác. Nơi không có Thùng rác thì dừng, không xóa hẳn.
     pub fn recycle(&self, items: &[PathBuf]) -> Outcome {
         // App tự báo lỗi và tự hỏi, nên tắt hộp thoại của Windows.
-        let flags = FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+        let flags = FOFX_RECYCLEONDELETE
+            | FOF_NOCONFIRMATION
+            | FOF_NOERRORUI
+            | FOF_SILENT
+            // Lưới cuối: nếu vẫn sắp xóa hẳn thì Windows tự hỏi.
+            | FOF_WANTNUKEWARNING;
         self.run(flags, true, |operation| {
             Self::queue_delete(operation, items)
         })
@@ -382,7 +387,7 @@ impl Shell {
     }
 
     pub fn new_folder(&self, parent: &Path, name: &str) -> Outcome {
-        self.run(KEEP_BOTH, true, |operation| {
+        self.run(KEEP_BOTH | FOF_SILENT, true, |operation| {
             // SAFETY: chuỗi sống tới hết câu lệnh.
             unsafe {
                 operation.NewItem(

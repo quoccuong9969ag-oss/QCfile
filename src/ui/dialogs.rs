@@ -246,8 +246,8 @@ impl Ask for Owner {
         const MANY: u64 = 100;
         let title = match what.why {
             Why::Asked => "Xóa hẳn, không vào Thùng rác?",
-            Why::NoBin => "Nơi này không có Thùng rác. Xóa hẳn?",
-            Why::Replaced => "Nơi này không có Thùng rác. Bản cũ sẽ mất hẳn. Vẫn thay?",
+            Why::NoBin => "Không vào được Thùng rác. Xóa hẳn?",
+            Why::Replaced => "Bản cũ không vào được Thùng rác, sẽ mất hẳn. Vẫn thay?",
         };
         let mut text: String = what
             .names
@@ -256,6 +256,9 @@ impl Ask for Owner {
             .collect();
         if what.total > what.names.len() {
             text += &format!("...và {} mục khác\n", what.total - what.names.len());
+        }
+        if what.why != Why::Asked {
+            text += "\nNơi này không có Thùng rác, hoặc các mục này lớn hơn chỗ của Thùng rác.\n";
         }
         text += &format!(
             "\nTổng cộng {} file, {}. Không lấy lại được.",

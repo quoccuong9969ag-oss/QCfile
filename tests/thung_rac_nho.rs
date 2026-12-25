@@ -51,16 +51,35 @@ fn khong_xoa_han_khi_chua_hoi() {
         for item in [file, folder] {
             let mut app = engine(&[], Answers::new(Choice::KeepBoth));
             let report = app.run(Job::Recycle(vec![target(&item)]));
-            let kept = item.exists();
+            let kept = item.is_file() || item.join("to.bin").is_file();
             println!(
                 "CKT | {name}, {} | còn file: {kept}, đã hỏi: {:?}, {report:?}",
                 item.display(),
                 app.ask.asked
             );
-            if !kept && app.labels().0.is_none() {
-                failed.push(format!("{name}: {} mất hẳn", item.display()));
+            if !kept || app.ask.asked.is_empty() {
+                failed.push(format!("{name}: {}", item.display()));
             }
         }
+    }
+    // Từng file thì vừa, cả lượt thì không: file thừa phải được hỏi, file đã xóa lấy lại được.
+    let three: Vec<_> = (0..3)
+        .map(|n| {
+            let file = small.file(&format!("{n}.bin"), "");
+            fs::write(&file, vec![n; 400 << 10]).unwrap();
+            target(&file)
+        })
+        .collect();
+    let mut app = engine(&[], Answers::new(Choice::KeepBoth));
+    app.run(Job::Recycle(three.clone()));
+    println!(
+        "CKT | cả lượt lớn hơn Thùng rác | đã hỏi: {:?}",
+        app.ask.asked
+    );
+    app.run(Job::Undo);
+    let back = three.iter().filter(|target| target.path.exists()).count();
+    if app.ask.asked.len() != 1 || back != 3 {
+        failed.push(format!("cả lượt: còn {back} trên 3"));
     }
     for lab in [&off, &small] {
         set(letter(lab), "NukeOnDelete", 0);

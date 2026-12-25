@@ -78,7 +78,7 @@ pub struct Conflict {
 pub enum Why {
     /// Người dùng bấm Shift+Delete.
     Asked,
-    /// Muốn vào Thùng rác nhưng nơi này không có.
+    /// Muốn vào Thùng rác nhưng nơi này không có, hoặc mục lớn hơn Thùng rác.
     NoBin,
     /// Bản cũ bị thay, ở nơi không có Thùng rác.
     Replaced,

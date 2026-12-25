@@ -226,7 +226,7 @@ fn step_back<A: Ask>(engine: &mut Engine<A>, step: &Step) -> Result<Step, String
             match result.steps.pop() {
                 Some(step) => Ok(step),
                 None if !result.no_bin.is_empty() => {
-                    Err("nơi này không có Thùng rác nên được giữ lại".into())
+                    Err("không vào được Thùng rác nên được giữ lại".into())
                 }
                 None => Err(result
                     .problems
