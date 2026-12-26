@@ -33,8 +33,8 @@ use windows::{
         UI::{
             Controls::LPFNSVADDPROPSHEETPAGE,
             Shell::{
-                _SVGIO, Common::ITEMIDLIST, FOLDERSETTINGS, ILCombine, ILFree, ILGetSize,
-                IShellBrowser, IShellItem, IShellView, IShellView_Impl, IShellWindows,
+                _SVGIO, Common::ITEMIDLIST, FOLDERSETTINGS, ILCombine, ILFindLastID, ILFree,
+                ILGetSize, IShellBrowser, IShellItem, IShellView, IShellView_Impl, IShellWindows,
                 IWebBrowser_Impl, IWebBrowserApp, IWebBrowserApp_Impl, SHCreateItemFromIDList,
                 SHParseDisplayName, SVSI_SELECT, SWC_BROWSER, ShellWindows,
             },
@@ -277,10 +277,12 @@ impl IShellView_Impl for View_Impl {
         if item.is_null() || flags & SVSI_SELECT.0 as u32 == 0 {
             return Ok(());
         }
-        // SAFETY: `item` là mã con của thư mục này, do bên gọi giữ tới hết lời gọi.
+        // Chrome và Edge đưa mã đầy đủ tính từ màn hình nền, app khác đưa mã con: phần cuối của cả hai
+        // đều là mã của file trong thư mục.
+        // SAFETY: `item` là một mã hợp lệ, do bên gọi giữ tới hết lời gọi.
         let found: IShellItem = FOLDER.with_borrow(|folder| unsafe {
             let folder = folder.as_ref().ok_or(E_NOTIMPL)?;
-            let full = Id(ILCombine(Some(folder.0), Some(item)));
+            let full = Id(ILCombine(Some(folder.0), Some(ILFindLastID(item))));
             SHCreateItemFromIDList(full.0)
         })?;
         let path = item_path(&found);

@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## 1.6.1
+
+- Nút "Hiện trong thư mục" của Edge và Chrome chọn sẵn đúng file, trước đó chỉ mở thư mục.
+
 ## 1.6.0
 
 - QCfile thay được phần quản lý file của Explorer. Tải thư mục `cai-dat`, đặt hai file trong đó cạnh `qcfile.exe` rồi mở `Thay Explorer.cmd`:
