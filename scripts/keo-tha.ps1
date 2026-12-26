@@ -185,8 +185,8 @@ try {
     $bytes = New-Object byte[] (60MB); (New-Object Random 5).NextBytes($bytes); [IO.File]::WriteAllBytes($big, $bytes)
     $hash = (Get-FileHash $big).Hash
     $result = Join-Path $outside "ket-qua.txt"
-    $other = Start-Process pwsh -ArgumentList "-NoProfile", "-STA", "-File", (Join-Path $PSScriptRoot "app-ngoai.ps1"), $outside -PassThru -WindowStyle Hidden
-    Wait-For "mở app lạ" { [Kt]::FindWindow($null, "AppNgoai") -ne [IntPtr]::Zero } 30
+    $other = Start-Process pwsh -ArgumentList "-NoProfile", "-STA", "-File", (Join-Path $PSScriptRoot "app-ngoai.ps1"), $outside -PassThru -NoNewWindow
+    Wait-For "mở app lạ" { [Kt]::FindWindow([NullString]::Value, "AppNgoai") -ne [IntPtr]::Zero } 30
     Start-Sleep -Milliseconds 500
     $source = New-Object Kt+Point -Property @{ X = 800; Y = 80 }; $sink = New-Object Kt+Point -Property @{ X = 800; Y = 220 }
     Drag $source (Blank) -Hold 17
@@ -212,7 +212,7 @@ try {
     New-Item $window -ItemType Directory | Out-Null
     "tu explorer" | Set-Content (Join-Path $window "e1.txt")
     Start-Process explorer.exe $window
-    Wait-For "mở File Explorer" { $script:explorer = [Kt]::FindWindow("CabinetWClass", $null); $script:explorer -ne [IntPtr]::Zero } 40
+    Wait-For "mở File Explorer" { $script:explorer = [Kt]::FindWindow("CabinetWClass", [NullString]::Value); $script:explorer -ne [IntPtr]::Zero } 40
     Start-Sleep -Seconds 2
     [Kt]::SetWindowPos($script:explorer, [IntPtr]::Zero, 640, 0, 384, 600, 0x40) | Out-Null
     Start-Sleep -Seconds 1
