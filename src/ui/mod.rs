@@ -204,7 +204,7 @@ pub fn run() -> Result<()> {
     {
         // Lỗi thì cửa sổ chính tự dùng menu gọn, không cần báo.
         let _ = shell_host::run();
-        return Ok(());
+        shell_host::leave();
     }
     let asked = env::args_os()
         .nth(1)

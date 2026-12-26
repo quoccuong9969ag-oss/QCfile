@@ -19,7 +19,8 @@ use windows::{
                 Thread32Next,
             },
             LibraryLoader::GetModuleHandleW,
-            Ole::OleInitialize,
+            Ole::{OleFlushClipboard, OleInitialize},
+            Threading::{GetCurrentProcess, TerminateProcess},
         },
         UI::{
             Shell::{
@@ -194,6 +195,17 @@ pub fn run() -> Result<()> {
         }
     });
     Ok(())
+}
+
+/// Thoát ngay, không chờ các thư viện mà Windows và phần mềm khác đã nạp: menu New làm lần thoát bình
+/// thường treo mãi. Lúc này mọi việc đã xong và lệnh đã gửi đi.
+pub fn leave() -> ! {
+    // SAFETY: dừng chính tiến trình này. Thứ vừa đưa lên clipboard được giữ lại trước khi thoát.
+    unsafe {
+        let _ = OleFlushClipboard();
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
 }
 
 /// Các luồng của tiến trình này: hộp tiến độ của Windows nằm ở luồng khác.
