@@ -274,7 +274,8 @@ try {
             if ($part.Key -eq "ô lọc") {
                 $edge = 0..3 | ForEach-Object { [int]($image.GetPixel($area.Left - $frame.Left + $_, $area.Top - $frame.Top + 10).GetBrightness() * 255) }
                 "ĐO | $Name, viền ô lọc: $edge" | Out-Host
-                if ($Dark -and ($edge | Measure-Object -Maximum).Maximum -gt 190) { $bad += "viền ô lọc" }
+                # Ô đang gõ có viền trắng mảnh 1 điểm ảnh, như ô gõ tối của Windows.
+                if ($Dark -and ($edge[1] -gt 110 -or ($Name -notlike "*mat-con-tro" -and $edge[0] -gt 190))) { $bad += "viền ô lọc" }
             }
             # Nút lùi đang mờ vì chưa đi đâu.
             $least = if ($part.Key -eq "nút lùi") { 30 } else { 60 }
