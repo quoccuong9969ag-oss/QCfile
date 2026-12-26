@@ -14,18 +14,19 @@ use windows::{
         UI::{
             Controls::{
                 CCS_NODIVIDER, CCS_NOPARENTALIGN, CCS_NORESIZE, EM_SETCUEBANNER, HDF_SORTDOWN,
-                HDF_SORTUP, HDI_FORMAT, HDITEMW, HDM_GETITEMW, HDM_SETITEMW, ICC_BAR_CLASSES,
-                ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX,
-                InitCommonControlsEx, LVCF_FMT, LVCF_SUBITEM, LVCF_TEXT, LVCF_WIDTH, LVCFMT_LEFT,
-                LVCFMT_RIGHT, LVCOLUMNW, LVM_GETCOLUMNWIDTH, LVM_GETHEADER, LVM_INSERTCOLUMNW,
-                LVM_SETCALLBACKMASK, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE,
-                LVM_SETIMAGELIST, LVS_EDITLABELS, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT,
-                LVS_OWNERDATA, LVS_REPORT, LVS_SHAREIMAGELISTS, LVS_SHOWSELALWAYS, LVSIL_SMALL,
-                SB_SETPARTS, SB_SETTEXTW, SBARS_SIZEGRIP, STATUSCLASSNAMEW, SetWindowTheme,
-                TBSTYLE_FLAT, TBSTYLE_LIST, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS,
-                TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETPADDING, TCS_FOCUSNEVER, TOOLBARCLASSNAMEW,
-                TVS_FULLROWSELECT, TVS_NOHSCROLL, TVS_SHOWSELALWAYS, TVS_TRACKSELECT, WC_BUTTONW,
-                WC_EDITW, WC_LISTVIEWW, WC_STATICW, WC_TABCONTROLW, WC_TREEVIEWW,
+                HDF_SORTUP, HDI_FORMAT, HDITEMW, HDM_GETITEMCOUNT, HDM_GETITEMW, HDM_SETITEMW,
+                ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES,
+                INITCOMMONCONTROLSEX, InitCommonControlsEx, LVCF_FMT, LVCF_SUBITEM, LVCF_TEXT,
+                LVCF_WIDTH, LVCFMT_LEFT, LVCFMT_RIGHT, LVCOLUMNW, LVM_DELETECOLUMN,
+                LVM_GETCOLUMNWIDTH, LVM_GETHEADER, LVM_INSERTCOLUMNW, LVM_SETCALLBACKMASK,
+                LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETIMAGELIST, LVS_EDITLABELS,
+                LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_OWNERDATA, LVS_REPORT,
+                LVS_SHAREIMAGELISTS, LVS_SHOWSELALWAYS, LVSIL_SMALL, SB_SETPARTS, SB_SETTEXTW,
+                SBARS_SIZEGRIP, STATUSCLASSNAMEW, SetWindowTheme, TBSTYLE_FLAT, TBSTYLE_LIST,
+                TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS, TCM_INSERTITEMW, TCM_SETCURSEL,
+                TCM_SETPADDING, TCS_FOCUSNEVER, TOOLBARCLASSNAMEW, TVS_FULLROWSELECT,
+                TVS_NOHSCROLL, TVS_SHOWSELALWAYS, TVS_TRACKSELECT, WC_BUTTONW, WC_EDITW,
+                WC_LISTVIEWW, WC_STATICW, WC_TABCONTROLW, WC_TREEVIEWW,
             },
             HiDpi::{GetSystemMetricsForDpi, SystemParametersInfoForDpi},
             Input::KeyboardAndMouse::{EnableWindow, SetFocus},
@@ -44,7 +45,10 @@ use windows::{
 };
 
 use super::{CLASS_NAME, TITLE, crumbs, icons, theme};
-use crate::{model::entry::Sort, win::from_wide};
+use crate::{
+    model::{entry::Sort, settings::IconSize},
+    win::from_wide,
+};
 
 pub const ID_TABS: usize = 1;
 pub const ID_CRUMBS: usize = 4;
@@ -338,6 +342,24 @@ pub fn on_screen(x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32
     )
 }
 
+/// Số của cột "Nằm trong", sau bốn cột luôn có.
+pub const PLACE: usize = 4;
+
+fn header_of(list: HWND) -> HWND {
+    HWND(send(list, LVM_GETHEADER, 0, 0) as *mut _)
+}
+fn has_place(list: HWND) -> bool {
+    send(header_of(list), HDM_GETITEMCOUNT, 0, 0) > PLACE as isize
+}
+/// Số của cột ở một vị trí; ngược lại với `Ui::position`.
+pub fn field_at(list: HWND, position: i32) -> usize {
+    match position {
+        ..=0 => 0,
+        1 if has_place(list) => PLACE,
+        _ => position as usize - usize::from(has_place(list)),
+    }
+}
+
 impl Ui {
     fn scale(&self, value: i32) -> i32 {
         value * self.dpi / 96
@@ -393,31 +415,65 @@ impl Ui {
 
     /// Độ rộng cột tính theo màn hình 96 dpi.
     pub fn columns(&self) -> [i32; 4] {
-        [0, 1, 2, 3]
-            .map(|index| send(self.list, LVM_GETCOLUMNWIDTH, index, 0) as i32 * 96 / self.dpi)
+        [0, 1, 2, 3].map(|index| {
+            send(self.list, LVM_GETCOLUMNWIDTH, self.position(index), 0) as i32 * 96 / self.dpi
+        })
     }
     pub fn set_columns(&self, widths: [i32; 4]) {
         for (index, width) in widths.into_iter().enumerate() {
             send(
                 self.list,
                 LVM_SETCOLUMNWIDTH,
-                index,
+                self.position(index),
                 self.scale(width) as isize,
             );
         }
     }
 
+    /// Vị trí của cột tên, ngày, loại, cỡ (0 tới 3) khi có thể có cột "Nằm trong" đứng thứ hai.
+    fn position(&self, field: usize) -> usize {
+        field + usize::from(field > 0 && has_place(self.list))
+    }
+    /// Cột "Nằm trong", chỉ có khi đang tìm trong thư mục con.
+    pub fn show_place_column(&self, shown: bool) {
+        if shown == has_place(self.list) {
+            return;
+        }
+        if shown {
+            let column = LVCOLUMNW {
+                mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT | LVCF_SUBITEM,
+                fmt: LVCFMT_LEFT,
+                cx: self.scale(260),
+                pszText: PWSTR(w!("Nằm trong").0.cast_mut()),
+                iSubItem: 1,
+                ..Default::default()
+            };
+            send(self.list, LVM_INSERTCOLUMNW, 1, &raw const column as isize);
+        } else {
+            send(self.list, LVM_DELETECOLUMN, 1, 0);
+        }
+        self.repaint_list();
+    }
+
+    pub fn set_icons(&self, size: IconSize) {
+        let list = icons::list_of(size);
+        send(self.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, list.0);
+        // SAFETY: control còn sống. Xóa cả nền vì dòng đã đổi chiều cao.
+        let _ = unsafe { InvalidateRect(Some(self.list), None, true) };
+    }
+
     /// Mũi tên ở đầu cột đang sắp xếp.
     pub fn set_sort(&self, sort: Sort) {
-        let header = HWND(send(self.list, LVM_GETHEADER, 0, 0) as *mut _);
-        for index in 0..4 {
+        let header = header_of(self.list);
+        for field in 0..4 {
+            let index = self.position(field);
             let mut item = HDITEMW {
                 mask: HDI_FORMAT,
                 ..Default::default()
             };
             send(header, HDM_GETITEMW, index, &raw mut item as isize);
             item.fmt.0 &= !(HDF_SORTUP.0 | HDF_SORTDOWN.0);
-            if index == sort.column as usize {
+            if field == sort.column as usize {
                 item.fmt.0 |= if sort.descending {
                     HDF_SORTDOWN.0
                 } else {

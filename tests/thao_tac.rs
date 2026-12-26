@@ -9,7 +9,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::mpsc,
+    sync::{atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
 
@@ -605,6 +605,81 @@ fn zip_dung_giua_chung_va_dau_tai_ve() {
 }
 
 // ---------- Đọc thư mục ----------
+
+fn search(folder: &Path, query: &str, show_hidden: bool) -> (Vec<String>, u64) {
+    let (mut names, mut seen, mut is_done) = (Vec::new(), 0, false);
+    let stop = AtomicBool::new(false);
+    list::search::search(folder, query, show_hidden, &stop, &mut |part| {
+        assert!(!is_done);
+        names.extend(
+            part.entries
+                .iter()
+                .map(|e| e.name.to_str().unwrap().to_owned()),
+        );
+        (seen, is_done) = (part.seen, part.is_last);
+        assert_eq!((part.unread, part.is_cut), (0, false));
+    });
+    assert!(is_done);
+    names.sort();
+    (names, seen)
+}
+
+#[test]
+#[ignore = "chỉ chạy trên máy ảo"]
+fn tim_trong_moi_thu_muc_con() {
+    let lab = Lab::new("tim");
+    lab.file("Hóa đơn 0.txt", ""); // Ngay trong thư mục: danh sách đã có, không trả lại.
+    lab.file(r"a\Hóa đơn 1.txt", "");
+    lab.file(r"a\b\HOA DON 2.txt", "");
+    lab.file(r"a\b\c\d\e\hóa đơn 5.txt", "");
+    lab.file(r"a\b\khac.txt", "");
+    lab.file(r"an\hoa don an.txt", "");
+    lab.file(r"he thong\hoa don he thong.txt", "");
+    junction(&lab.at("vong"), &lab.0);
+    for (name, flags) in [("an", vec!["+h"]), ("he thong", vec!["+h", "+s"])] {
+        let done = Command::new("attrib")
+            .args(flags)
+            .arg(lab.at(name))
+            .status();
+        assert!(done.unwrap().success());
+    }
+    let shown = [
+        r"a\Hóa đơn 1.txt",
+        r"a\b\HOA DON 2.txt",
+        r"a\b\c\d\e\hóa đơn 5.txt",
+    ];
+    assert_eq!(search(&lab.0, "hoa don", false).0, shown);
+    let (with_hidden, _) = search(&lab.0, "hoa don", true);
+    assert_eq!(with_hidden, [&shown[..], &[r"an\hoa don an.txt"]].concat());
+    // Thư mục cũng tìm được, và đường dẫn ghép lại mở đúng.
+    let (folders, _) = search(&lab.0, "e", false);
+    assert_eq!(folders, [r"a\b\c\d\e"]);
+    assert!(lab.at(&folders[0]).is_dir());
+
+    let stop = AtomicBool::new(true);
+    list::search::search(&lab.0, "hoa", false, &stop, &mut |_| panic!("đã dừng"));
+
+    let start = Instant::now();
+    let (_, seen) = search(
+        Path::new(r"C:\Program Files (x86)\Windows Kits"),
+        "qzx",
+        false,
+    );
+    println!("ĐO | tìm trong {seen} mục: {:?}", start.elapsed());
+}
+
+#[test]
+#[ignore = "chỉ chạy trên máy ảo"]
+fn nen_hai_file_trung_ten() {
+    let lab = Lab::new("zip-trung");
+    lab.file(r"a\So.txt", "1");
+    lab.file(r"b\so.TXT", "2");
+    let before = lab.list();
+    let items = vec![lab.at(r"a\So.txt"), lab.at(r"b\so.TXT")];
+    let report = lab.engine(keep()).run(Job::Zip(items, lab.0.clone()));
+    assert!(!report.problems.is_empty(), "phải từ chối");
+    assert_eq!(lab.list(), before);
+}
 
 #[test]
 #[ignore = "chỉ chạy trên máy ảo"]

@@ -1,5 +1,13 @@
 # Nhật ký thay đổi
 
+## 1.2.0
+
+- Ô tìm (Ctrl+F) tìm theo tên trong mọi thư mục con, ở mọi cấp, không cần gõ dấu; gõ từ 2 chữ trở lên. Cột "Nằm trong" cho biết file ở thư mục nào. Chuột phải có "Mở thư mục chứa mục này".
+- Xóa, đổi tên, chép, chuyển được ngay từ kết quả tìm.
+- Chọn cỡ icon nhỏ, vừa, lớn: Menu > Cỡ icon, Ctrl + lăn chuột, hoặc Ctrl + và Ctrl −. App nhớ cỡ đã chọn.
+
+Chỉ tìm theo tên, không tìm trong nội dung. Không đi vào lối tắt thư mục (junction). Hiện tối đa 10.000 kết quả.
+
 ## 1.1.0
 
 - Giao diện sáng hoặc tối theo cài đặt của Windows, đổi ngay khi Windows đổi. Hộp hỏi của app vẫn nền sáng.

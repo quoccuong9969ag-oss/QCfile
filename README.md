@@ -23,7 +23,8 @@ Giao diện sáng hay tối theo cài đặt của Windows.
 | Enter, Backspace | Mở, lên thư mục cha |
 | Alt+← → | Lùi, tiến |
 | Ctrl+T, Ctrl+W, Ctrl+Tab | Mở, đóng, đổi tab |
-| Ctrl+L, Ctrl+F | Gõ đường dẫn (hoặc bấm chỗ trống trên thanh địa chỉ), lọc |
+| Ctrl+L, Ctrl+F | Gõ đường dẫn (hoặc bấm chỗ trống trên thanh địa chỉ), tìm trong thư mục này và mọi thư mục con |
+| Ctrl + lăn chuột, Ctrl + và Ctrl − | Đổi cỡ icon |
 | Ctrl+C, Ctrl+X, Ctrl+V | Chép, cắt, dán |
 | F2, Ctrl+Shift+N | Đổi tên, thư mục mới |
 | Delete | Vào Thùng rác |

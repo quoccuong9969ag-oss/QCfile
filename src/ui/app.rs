@@ -49,6 +49,7 @@ impl App {
             );
             self.ui.set_columns(self.settings.columns);
             self.ui.set_sort(self.settings.sort);
+            self.ui.set_icons(self.settings.icons);
             self.show_tabs();
             self.show_banner();
             self.show_places();
@@ -132,6 +133,10 @@ impl App {
         }
         let names = std::mem::take(&mut self.select_next);
         list::show(self.ui, &folder, entries, &self.view(), &names);
+        if self.search.again {
+            self.search.select = names;
+        }
+        self.update_search();
         self.start_watch(&folder);
         self.show_status();
     }

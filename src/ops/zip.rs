@@ -1,6 +1,7 @@
 //! Nén và giải nén ZIP (PLAN.md, B7). Chỉ xóa thứ chính thao tác này vừa tạo.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Write},
     os::windows::fs::MetadataExt,
@@ -213,6 +214,18 @@ pub fn create<A: Ask>(engine: &mut Engine<A>, items: &[PathBuf], folder: &Path) 
         Ok(_) => return Report::default(),
         Err(reason) => return refused(FAIL, reason),
     };
+    // Kết quả tìm có thể gồm hai file cùng tên ở hai thư mục; trong ZIP chúng sẽ đè nhau.
+    let mut used = HashSet::new();
+    if let Some(item) = items
+        .iter()
+        .find(|item| !used.insert(name_of(item).to_lowercase()))
+    {
+        let reason = format!(
+            "Có hai mục cùng tên {}, hãy nén riêng từng mục.",
+            name_of(item)
+        );
+        return refused(FAIL, reason);
+    }
     let name = if let [item] = &items[..] {
         let name = name_of(item);
         let is_dir = item.is_dir();

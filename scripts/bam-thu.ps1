@@ -208,6 +208,66 @@ try {
     Press @($Escape)
     Close
 
+    # Tìm trong mọi thư mục con, rồi sửa từ kết quả tìm.
+    $tree = Join-Path $root "cay"
+    $deep = Join-Path $tree "mot\hai\ba"
+    $near = Join-Path $tree "gan"
+    New-Item $deep, $near -ItemType Directory | Out-Null
+    "sau" | Set-Content (Join-Path $deep "phieu7.txt")
+    "gan" | Set-Content (Join-Path $near "phieu7.txt")
+    "tam" | Set-Content (Join-Path $deep "phieu8.txt")
+    "x" | Set-Content (Join-Path $deep "khac.txt")
+    Open $tree
+    Wait-For "mở cây thư mục" { (Status) -like "2 mục*" }
+    Press @($Ctrl, 70)
+    Send-Text "phieu"
+    Wait-For "gõ vào ô tìm thì ra file ở cấp 2 và cấp 4" { (Status) -like "3 mục*" }
+    Start-Sleep -Milliseconds 700
+    Save-Shot "tim-thu-muc-con.png"
+    Press @($Enter)
+    Find "phieu8"
+    Press @($Delete)
+    Wait-For "xóa một kết quả nằm sâu" { -not (Test-Path (Join-Path $deep "phieu8.txt")) }
+    Wait-For "kết quả tìm bớt đi file đã xóa" { (Status) -like "2 mục*" }
+    if ((Get-ChildItem $tree -Recurse -File).Count -ne 3) { throw "Xóa nhầm file" }
+    Press @($Ctrl, 90)
+    Wait-For "Ctrl+Z lấy lại đúng chỗ cũ" { Test-Path (Join-Path $deep "phieu8.txt") }
+    Wait-For "kết quả tìm có lại 3 mục" { (Status) -like "3 mục*" }
+    Find "phieu8"
+    Press @($F2)
+    Send-Text "phieu9"
+    Press @($Enter)
+    Wait-For "F2 đổi tên ngay trong thư mục con" { Test-Path (Join-Path $deep "phieu9.txt") }
+    if ((Get-Content (Join-Path $deep "phieu9.txt")) -ne "tam") { throw "Đổi tên nhầm file" }
+    if ((Get-Content (Join-Path $near "phieu7.txt")) -ne "gan") { throw "Đụng vào file trùng tên" }
+    if ((Get-Content (Join-Path $deep "phieu7.txt")) -ne "sau") { throw "Đụng vào file trùng tên" }
+    Start-Sleep -Milliseconds 1500
+    Press @($Escape)
+    Wait-For "Esc trả lại danh sách thường" { (Status) -like "2 mục*" }
+
+    # Cỡ icon: icon to hơn thì mỗi trang chứa ít dòng hơn.
+    $list = [Win]::FindWindowEx($script:app.MainWindowHandle, [IntPtr]::Zero, "SysListView32", $null)
+    function Rows { [int][Win]::SendMessage($list, 0x1028, [IntPtr]::Zero, $null) }
+    $small = Rows
+    Press @($Ctrl, 0xBB)
+    $medium = Rows
+    Press @($Ctrl, 0xBB)
+    $large = Rows
+    Save-Shot "icon-lon.png"
+    "ĐO | số dòng mỗi trang: nhỏ $small, vừa $medium, lớn $large" | Out-Host
+    if (-not ($small -gt $medium -and $medium -gt $large)) { throw "Cỡ icon không đổi" }
+    Close
+    if ((Get-Content $settings -Raw) -notlike "*co-icon=lon*") { throw "Không nhớ cỡ icon" }
+    Open $tree
+    Wait-For "mở lại với icon lớn" { (Status) -like "2 mục*" }
+    $list = [Win]::FindWindowEx($script:app.MainWindowHandle, [IntPtr]::Zero, "SysListView32", $null)
+    if ((Rows) -ne $large) { throw "Mở lại thì cỡ icon khác" }
+    Press @($Ctrl, 0xBD)
+    Press @($Ctrl, 0xBD)
+    if ((Rows) -ne $small) { throw "Không về được icon nhỏ" }
+    "ĐẠT | đổi và nhớ cỡ icon" | Out-Host
+    Close
+
     # Mục Explorer ẩn thì app cũng không hiện, kể cả khi bật hiện file ẩn; file ẩn thường thì hiện.
     $hidden = Join-Path $root "an"
     New-Item $hidden -ItemType Directory | Out-Null
