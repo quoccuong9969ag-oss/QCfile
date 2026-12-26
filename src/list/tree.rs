@@ -1,14 +1,16 @@
 //! Đi hết một cây thư mục mà không theo junction hay symlink.
 
 use std::{
+    ffi::OsString,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use windows::core::Result;
 
 use super::read;
-use crate::model::entry::Entry;
+use crate::model::{entry::Entry, text::natural};
 
 /// Gọi `each` cho mọi mục bên trong `folder`, cha trước con. `each` trả về `false` là dừng.
 pub fn walk(folder: &Path, each: &mut dyn FnMut(&Path, &Entry) -> bool) -> Result<bool> {
@@ -25,6 +27,26 @@ pub fn walk(folder: &Path, each: &mut dyn FnMut(&Path, &Entry) -> bool) -> Resul
         }
     }
     Ok(true)
+}
+
+/// Thư mục con ngay bên trong, xếp theo tên, và thư mục đó có thư mục con nữa không.
+pub fn branches(folder: &Path, show_hidden: bool) -> Vec<(OsString, bool)> {
+    /// Xem trước bên trong từng thư mục con không quá chừng này; hết giờ thì coi như có.
+    const PATIENCE: Duration = Duration::from_millis(300);
+    let is_branch = |entry: &Entry| entry.is_dir() && entry.is_shown(show_hidden);
+    let mut found = read(folder).unwrap_or_default();
+    found.retain(is_branch);
+    found.sort_by(|a, b| natural(&a.key, &b.key));
+    let start = Instant::now();
+    found
+        .into_iter()
+        .map(|entry| {
+            let has_more = start.elapsed() > PATIENCE
+                || entry.is_cloud()
+                || read(&folder.join(&entry.name)).is_ok_and(|inside| inside.iter().any(is_branch));
+            (entry.name, has_more)
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Default)]

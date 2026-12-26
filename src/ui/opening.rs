@@ -10,11 +10,18 @@ use super::{
     open::{How, open},
     with,
 };
-use crate::{model::names, ops::Job};
+use crate::{
+    model::{names, place},
+    ops::Job,
+};
 
 pub fn open_selected(ui: Ui) {
     const MANY: usize = 10;
     let chosen = list::selected(ui);
+    if with(|app| place::is_bin(&app.folder())) != Some(false) {
+        with(|app| app.say("Mục trong Thùng rác phải khôi phục trước rồi mới mở được."));
+        return;
+    }
     if let [(target, entry)] = &chosen[..]
         && entry.is_dir()
     {
@@ -51,7 +58,7 @@ pub fn open_one(ui: Ui, how: How) {
     match &list::selected(ui)[..] {
         [(target, _)] => open_path(ui, target.path.clone(), how),
         [] if how == How::Properties => {
-            if let Some(folder) = with(|app| app.folder()) {
+            if let Some(folder) = with(|app| app.folder()).filter(|path| !place::is_virtual(path)) {
                 open_path(ui, folder, how);
             }
         }
@@ -62,6 +69,13 @@ pub fn open_one(ui: Ui, how: How) {
 /// Đường dẫn gõ vào ô địa chỉ: nhận dấu ngoặc kép, `%BIẾN%`, và đường dẫn tới file.
 pub fn go_to_address(ui: Ui) {
     let typed = text_of(ui.address);
+    if let Some(path) = place::named(&typed) {
+        with(|app| {
+            app.go(path);
+            app.ui.focus_list();
+        });
+        return;
+    }
     let typed = expand(typed.trim().trim_matches('"'));
     let mut path = PathBuf::from(&typed);
     if typed.is_empty() {
@@ -151,7 +165,11 @@ pub fn copy_path(ui: Ui) {
         .map(|(target, _)| target.path)
         .collect();
     if paths.is_empty() {
-        paths.extend(with(|app| app.folder()));
+        let folder = with(|app| app.folder());
+        paths.extend(folder.filter(|path| !place::is_virtual(path)));
+    }
+    if paths.is_empty() {
+        return;
     }
     let lines: Vec<String> = paths
         .iter()

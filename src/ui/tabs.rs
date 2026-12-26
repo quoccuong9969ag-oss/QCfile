@@ -1,12 +1,20 @@
 //! Đi giữa các thư mục và các tab, ghim, sắp xếp, giao việc.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
-use super::{App, list};
+use super::{App, preview};
 use crate::{
-    model::{entry::Column, history::Tab},
+    model::{history::Tab, place},
     ops::Job,
 };
+
+/// Tên của thư mục trong danh sách của nơi chứa nó. Trong This PC, ổ đĩa mang cả đường dẫn.
+fn name_in_parent(folder: &Path) -> OsString {
+    folder.file_name().unwrap_or(folder.as_os_str()).to_owned()
+}
 
 impl App {
     pub fn go(&mut self, path: PathBuf) {
@@ -28,17 +36,10 @@ impl App {
 
     pub fn up(&mut self) {
         let folder = self.folder();
-        if let Some(parent) = folder
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
+        if let Some(parent) = place::parent(&folder) {
             // Đứng sẵn ở thư mục vừa ra, để đi vào lại được ngay.
-            self.select_next = folder
-                .file_name()
-                .map(ToOwned::to_owned)
-                .into_iter()
-                .collect();
-            self.go(parent.to_owned());
+            self.select_next = vec![name_in_parent(&folder)];
+            self.go(parent);
         }
     }
 
@@ -50,8 +51,8 @@ impl App {
         } else {
             tab.go_forward()
         } {
-            if old.parent() == Some(tab.path()) {
-                self.select_next = old.file_name().map(ToOwned::to_owned).into_iter().collect();
+            if place::parent(&old).as_deref() == Some(tab.path()) {
+                self.select_next = vec![name_in_parent(&old)];
             }
             self.arrived();
         }
@@ -94,10 +95,7 @@ impl App {
             .tabs
             .iter()
             .map(|tab| {
-                let path = tab.path();
-                let name = path
-                    .file_name()
-                    .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
+                let name = place::title(tab.path());
                 if name.chars().count() > 24 {
                     // Dấu & trong tên thư mục phải viết đôi mới hiện ra.
                     name.chars()
@@ -143,23 +141,8 @@ impl App {
         } else {
             "Đang làm..."
         });
+        preview::let_go();
         self.worker.run(job, clipboard);
         self.submitted
-    }
-
-    pub fn sort_by(&mut self, column: usize) {
-        let Some(column) = Column::ALL.get(column).copied() else {
-            return;
-        };
-        let sort = &mut self.settings.sort;
-        if sort.column == column {
-            sort.descending = !sort.descending;
-        } else {
-            sort.column = column;
-            // Ngày và cỡ: bấm lần đầu thì mới nhất, lớn nhất lên trên.
-            sort.descending = matches!(column, Column::Modified | Column::Size);
-        }
-        self.ui.set_sort(self.settings.sort);
-        list::rearrange(self.ui, &self.view());
     }
 }

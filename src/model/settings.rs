@@ -192,6 +192,11 @@ impl Settings {
         settings
     }
 
+    /// Độ rộng của khung xem trước, 0 là đang tắt.
+    pub fn preview_side(&self) -> i32 {
+        if self.preview { self.preview_width } else { 0 }
+    }
+
     pub fn text(&self) -> String {
         let yes = |value| if value { "co" } else { "khong" };
         let list = |values: [i32; 4]| values.map(|value| value.to_string()).join(" ");

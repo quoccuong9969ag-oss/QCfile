@@ -16,16 +16,19 @@ use windows::{
     core::{HSTRING, Result},
 };
 
-use super::{actions::targets, controls::Ui, notify::cancel_edit, with};
-use crate::model::names;
+use super::{actions::targets, controls::Ui, list, notify::cancel_edit, with};
+use crate::{
+    model::{names, place},
+    ops::Target,
+};
 
 thread_local! {
     /// Các mục đang kéo từ chính cửa sổ này, chốt lại lúc bắt đầu kéo.
-    static DRAGGED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    static DRAGGED: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Các mục đang kéo từ chính cửa sổ này; rỗng là đang kéo từ app khác.
-pub fn dragged() -> Vec<PathBuf> {
+pub fn dragged() -> Vec<Target> {
     DRAGGED.with_borrow(Clone::clone)
 }
 
@@ -67,7 +70,12 @@ fn package(paths: &[PathBuf]) -> Result<IDataObject> {
 /// Kéo từ lúc này tới khi thả chuột. Phải gọi khi không mượn `APP`.
 pub fn begin(ui: Ui) {
     cancel_edit(ui);
-    let paths: Vec<PathBuf> = targets(ui).into_iter().map(|target| target.path).collect();
+    if place::is_virtual(&list::folder()) {
+        with(|app| app.say("Không kéo được các mục ở đây."));
+        return;
+    }
+    let targets = targets(ui);
+    let paths: Vec<PathBuf> = targets.iter().map(|target| target.path.clone()).collect();
     if paths.is_empty() {
         return;
     }
@@ -82,7 +90,7 @@ pub fn begin(ui: Ui) {
         with(|app| app.say("Không kéo được: có mục không còn ở đây, hãy bấm F5."));
         return;
     };
-    DRAGGED.set(paths);
+    DRAGGED.set(targets);
     // SAFETY: cửa sổ và dữ liệu còn sống tới khi thả; để Windows tự lo hình đi theo chuột.
     // App nhận tự chép hoặc tự chuyển. QCfile không bao giờ xóa bản gốc thay cho app khác.
     let _ = unsafe {

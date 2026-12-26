@@ -87,7 +87,7 @@ const DOCUMENTS: &[&str] = &[
 const ARCHIVES: &[&str] = &["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab"];
 
 impl Type {
-    fn fits(self, entry: &Entry) -> bool {
+    pub fn fits(self, entry: &Entry) -> bool {
         let list = match self {
             Self::Folder => return entry.is_dir(),
             Self::Picture => PICTURES,
@@ -121,8 +121,8 @@ impl Big {
     fn of(size: u64) -> Self {
         match size {
             ..MB => Self::Small,
-            ..104_857_600 => Self::Medium,
-            ..GB => Self::Large,
+            MB..104_857_600 => Self::Medium,
+            104_857_600..GB => Self::Large,
             _ => Self::Huge,
         }
     }

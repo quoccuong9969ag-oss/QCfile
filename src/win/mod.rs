@@ -15,7 +15,10 @@ use windows::{
         System::{
             Com::{CoTaskMemFree, IBindCtx},
             SystemInformation::GetLocalTime,
-            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+            Time::{
+                FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+                TzSpecificLocalTimeToSystemTime,
+            },
         },
         UI::Shell::{
             IShellItem, KF_FLAG_DONT_VERIFY, SHCreateItemFromParsingName, SHGetKnownFolderPath,
@@ -24,6 +27,8 @@ use windows::{
     },
     core::{GUID, HRESULT, HSTRING, PWSTR, Result},
 };
+
+use crate::model::view::{DAY, Days};
 
 /// Dạng `\\?\` để đọc được đường dẫn dài và tên kết thúc bằng dấu chấm.
 pub fn verbatim(path: &Path) -> PathBuf {
@@ -60,7 +65,7 @@ pub fn from_wide(text: &[u16]) -> OsString {
 }
 
 /// Lấy chuỗi Windows cấp rồi trả lại vùng nhớ.
-fn take(text: PWSTR) -> OsString {
+pub fn take(text: PWSTR) -> OsString {
     if text.is_null() {
         return OsString::new();
     }
@@ -123,6 +128,53 @@ pub fn date(time: u64) -> String {
 pub fn now() -> SYSTEMTIME {
     // SAFETY: hàm không có điều kiện gì.
     unsafe { GetLocalTime() }
+}
+
+/// Mốc FILETIME của một giờ trên máy.
+fn from_local(local: &SYSTEMTIME) -> Option<u64> {
+    let (mut utc, mut time) = (SYSTEMTIME::default(), FILETIME::default());
+    // SAFETY: mọi con trỏ là biến cục bộ.
+    unsafe {
+        TzSpecificLocalTimeToSystemTime(None, local, &mut utc).ok()?;
+        SystemTimeToFileTime(&utc, &mut time).ok()?;
+    }
+    Some(u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime))
+}
+
+/// Các mốc ngày tính theo giờ trên máy, để nói "hôm nay", "tuần trước".
+pub fn days() -> Days {
+    let now = now();
+    let start = |year: u16, month: u16, day: u16| {
+        from_local(&SYSTEMTIME {
+            wYear: year,
+            wMonth: month,
+            wDay: day,
+            ..Default::default()
+        })
+        .unwrap_or(0)
+    };
+    let today = start(now.wYear, now.wMonth, now.wDay);
+    // Ngày đổi giờ mùa hè dài ngắn khác nhau: lùi thêm nửa ngày rồi lấy đầu ngày đó.
+    let before = |count: u64| match count {
+        0 => today,
+        _ => local_time(today.saturating_sub(count * DAY - DAY / 2))
+            .map_or(0, |day| start(day.wYear, day.wMonth, day.wDay)),
+    };
+    let since_monday = u64::from((now.wDayOfWeek + 6) % 7);
+    let (last_year, last_month) = match now.wMonth {
+        1 => (now.wYear - 1, 12),
+        month => (now.wYear, month - 1),
+    };
+    Days {
+        today,
+        yesterday: before(1),
+        week: before(since_monday),
+        last_week: before(since_monday + 7),
+        month: start(now.wYear, now.wMonth, 1),
+        last_month: start(last_year, last_month, 1),
+        year: start(now.wYear, 1, 1),
+        last_year: start(now.wYear - 1, 1, 1),
+    }
 }
 
 /// Lời giải thích tiếng Việt cho các lỗi hay gặp; còn lại dùng lời của Windows.

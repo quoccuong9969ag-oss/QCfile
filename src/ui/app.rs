@@ -9,6 +9,7 @@ use std::{
 use windows::Win32::{
     Foundation::HANDLE,
     Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow},
+    System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
@@ -20,14 +21,61 @@ use windows::Win32::{
     },
 };
 
-use super::{App, Event, controls, list};
+use super::{App, Event, columns, controls, icons, list};
 use crate::{
     list as folder_list,
     list::watch::Watch,
-    model::{entry::Entry, format, history::Tab},
+    model::{
+        entry::{DIRECTORY, Entry, More},
+        format,
+        history::Tab,
+        place,
+        view::{Find, View},
+    },
     ops::own,
-    win::{explain, volume},
+    win::{
+        days, explain,
+        volume::{self, Drive},
+    },
 };
+
+/// Các mục ở một nơi: thư mục, This PC hoặc Thùng rác. Chạy trên luồng riêng.
+fn entries_of(folder: &Path) -> windows::core::Result<Vec<Entry>> {
+    if !place::is_virtual(folder) {
+        return folder_list::read(folder);
+    }
+    // SAFETY: bật COM cho luồng này, tắt lại khi xong.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let result = if place::is_bin(folder) {
+        folder_list::bin::read()
+    } else {
+        Ok(volume::drives().iter().map(drive).collect())
+    };
+    if com {
+        // SAFETY: đi cặp với lần bật thành công; mọi đối tượng COM đã bỏ.
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+fn drive(drive: &Drive) -> Entry {
+    let root = drive.root.to_string_lossy();
+    let letter = root.trim_end_matches('\\');
+    let label = match &*drive.label {
+        "" => "Ổ đĩa",
+        label => label,
+    };
+    let entry = Entry::new(drive.root.clone().into(), DIRECTORY, drive.total, 0, 0);
+    let mut entry = entry.titled(More {
+        title: Some(format!("{label} ({letter})")),
+        icon: Some(icons::drive(&root)),
+        free: Some(drive.free.unwrap_or(0)),
+        ..More::default()
+    });
+    // Xếp theo chữ cái ổ đĩa.
+    entry.key = format!("{} {}", letter.to_lowercase(), entry.key);
+    entry
+}
 
 impl App {
     pub fn first_show(&mut self) {
@@ -48,8 +96,9 @@ impl App {
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            self.ui.set_columns(self.settings.columns);
-            self.ui.set_sort(self.settings.sort);
+            self.ui.side = self.settings.side_width;
+            self.ui.preview_side = self.settings.preview_side();
+            self.fit_columns();
             self.ui.set_icons(self.settings.icons);
             self.show_tabs();
             self.show_banner();
@@ -64,7 +113,7 @@ impl App {
             // Đang mượn `APP` nên WM_SIZE và WM_DPICHANGED vừa tới bị bỏ qua: tự xếp lại ở đây.
             let shown_dpi = GetDpiForWindow(window) as i32;
             if shown_dpi != dpi {
-                self.ui.change_dpi(shown_dpi);
+                self.change_dpi(shown_dpi);
             }
             self.ui.layout();
             // Các phần vừa bị dời chỗ: vẽ lại cả viền.
@@ -78,6 +127,14 @@ impl App {
         self.load();
         self.find_drives();
         self.ui.focus_list();
+    }
+
+    /// Màn hình khác độ phân giải: đổi cỡ chữ, cột và hình.
+    pub fn change_dpi(&mut self, dpi: i32) {
+        columns::remember(self.ui, &mut self.settings);
+        self.ui.set_dpi(dpi);
+        self.rebuild_columns();
+        self.ui.set_icons(self.settings.icons);
     }
 
     pub fn tab(&self) -> &Tab {
@@ -94,18 +151,19 @@ impl App {
         let (run, folder, mail) = (self.run, self.folder(), self.mail.clone());
         self.ui.set_address(&folder);
         self.ui.set_filter(&self.tab().filter.clone());
+        self.ui.show_finding(self.tab().find != Find::default());
         self.ui.set_navigation(
             self.tab().can_go_back(),
             self.tab().can_go_forward(),
-            folder.parent().is_some(),
+            place::parent(&folder).is_some(),
         );
         let _ = thread::Builder::new()
             .name("doc-thu-muc".into())
             .spawn(move || {
                 let start = Instant::now();
-                let result = folder_list::read(&folder).map_err(|error| explain(error.code()));
+                let result = entries_of(&folder).map_err(|error| explain(error.code()));
                 let fallback = match &result {
-                    Err(_) if !folder.is_dir() => folder
+                    Err(_) if !place::is_virtual(&folder) && !folder.is_dir() => folder
                         .ancestors()
                         .skip(1)
                         .find(|parent| folder_list::read(parent).is_ok())
@@ -145,6 +203,8 @@ impl App {
         if millis > 2000 {
             self.message = format!("Ổ đĩa chậm: đọc thư mục này mất {} giây.", millis / 1000);
         }
+        self.follow_branches(&folder, &entries);
+        self.fit_columns();
         let names = std::mem::take(&mut self.select_next);
         list::show(self.ui, &folder, entries, &self.view(), &names);
         if self.search.again {
@@ -152,14 +212,20 @@ impl App {
         }
         self.update_search();
         self.start_watch(&folder);
+        self.read_details();
         self.show_status();
     }
 
-    pub fn view(&self) -> list::View {
-        list::View {
+    pub fn view(&self) -> View {
+        let is_flat = place::is_virtual(&self.folder());
+        View {
             filter: self.tab().filter.clone(),
+            find: self.tab().find,
             show_hidden: self.settings.show_hidden,
             sort: self.settings.sort,
+            group: self.settings.group.filter(|_| !is_flat),
+            days: days(),
+            is_flat,
         }
     }
 
@@ -170,7 +236,7 @@ impl App {
         self.stop_watch();
         // Ổ tháo lắp và ổ mạng: không giữ handle, để rút ra được. Danh sách đọc lại khi bấm F5
         // hoặc khi quay lại cửa sổ.
-        if volume::is_detachable(folder) {
+        if place::is_virtual(folder) || volume::is_detachable(folder) {
             return;
         }
         let (mail, run) = (self.mail.clone(), self.run);
@@ -257,7 +323,11 @@ impl App {
                 self.settings.maximized = place.showCmd == SW_SHOWMAXIMIZED.0 as u32;
             }
         }
-        self.settings.columns = self.ui.columns();
+        columns::remember(self.ui, &mut self.settings);
+        self.settings.side_width = self.ui.side;
+        if self.ui.preview_side > 0 {
+            self.settings.preview_width = self.ui.preview_side;
+        }
         self.settings.tabs = self.tabs.iter().map(|tab| tab.path().to_owned()).collect();
         self.settings.active = self.active;
     }

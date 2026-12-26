@@ -17,8 +17,9 @@ use windows::{
             Controls::{HIMAGELIST, IImageList},
             Shell::{
                 SHFILEINFOW, SHGFI_FLAGS, SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
-                SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SHGetIconOverlayIndexW, SHGetImageList,
-                SHIL_EXTRALARGE, SHIL_LARGE,
+                SHGFI_USEFILEATTRIBUTES, SHGSI_SMALLICON, SHGSI_SYSICONINDEX, SHGetFileInfoW,
+                SHGetIconOverlayIndexW, SHGetImageList, SHGetStockIconInfo, SHIL_EXTRALARGE,
+                SHIL_LARGE, SHSTOCKICONID, SHSTOCKICONINFO, SIID_DESKTOPPC, SIID_RECYCLER,
             },
         },
     },
@@ -51,9 +52,9 @@ pub fn system_list() -> HIMAGELIST {
 /// Danh sách biểu tượng theo cỡ. Số thứ tự biểu tượng giống nhau ở mọi cỡ.
 pub fn list_of(size: IconSize) -> HIMAGELIST {
     let kind = match size {
-        IconSize::Small => return system_list(),
         IconSize::Medium => SHIL_LARGE,
         IconSize::Large => SHIL_EXTRALARGE,
+        _ => return system_list(),
     };
     // SAFETY: hàm trả về danh sách dùng chung của Windows. Theo tài liệu, IImageList dùng được như
     // HIMAGELIST; không trả lại tham chiếu nên danh sách sống tới khi app thoát.
@@ -109,6 +110,25 @@ pub fn drive(root: &str) -> i32 {
         SHGFI_USEFILEATTRIBUTES,
     )
     .1
+}
+
+/// Biểu tượng có sẵn của Windows.
+fn stock(id: SHSTOCKICONID) -> i32 {
+    let mut info = SHSTOCKICONINFO {
+        cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` là biến cục bộ, cỡ đã điền.
+    match unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX | SHGSI_SMALLICON, &mut info) } {
+        Ok(()) => info.iSysImageIndex,
+        Err(_) => by_kind("", true),
+    }
+}
+pub fn computer() -> i32 {
+    stock(SIID_DESKTOPPC)
+}
+pub fn bin() -> i32 {
+    stock(SIID_RECYCLER)
 }
 
 /// Số của dấu mũi tên "liên kết"; 0 là không có.

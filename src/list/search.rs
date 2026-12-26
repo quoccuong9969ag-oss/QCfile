@@ -1,4 +1,4 @@
-//! Tìm theo tên trong mọi thư mục con. Chỉ đọc, không đi theo junction hay symlink.
+//! Tìm theo tên, nội dung, ngày, cỡ trong mọi thư mục con. Chỉ đọc, không đi theo junction hay symlink.
 
 use std::{
     collections::VecDeque,
@@ -8,8 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::read;
-use crate::model::{entry::Entry, text::matches};
+use super::{content, read};
+use crate::model::{
+    entry::Entry,
+    text::{fold, matches},
+    view::View,
+};
 
 /// Quá số này thì dừng: danh sách dài hơn không ai xem hết.
 pub const LIMIT: usize = 10_000;
@@ -19,6 +23,8 @@ const PAUSE: Duration = Duration::from_millis(250);
 #[derive(Debug, Default)]
 pub struct Part {
     pub entries: Vec<Entry>,
+    /// Mục nằm ngay trong thư mục, tên không khớp nhưng nội dung có chữ cần tìm.
+    pub inside: Vec<OsString>,
     /// Số mục đã xem tới lúc này.
     pub seen: u64,
     pub is_last: bool,
@@ -26,17 +32,16 @@ pub struct Part {
     pub is_cut: bool,
     /// Số thư mục Windows không cho đọc.
     pub unread: u64,
+    /// Số file có thể có chữ cần tìm mà không mở được.
+    pub unopened: u64,
 }
 
 /// Tìm các mục nằm sâu hơn `folder` một cấp trở lên; mục nằm ngay trong `folder` thì danh sách đã
-/// có. `query` đã bỏ dấu. Thư mục ở gần được tìm trước.
-pub fn search(
-    folder: &Path,
-    query: &str,
-    show_hidden: bool,
-    stop: &AtomicBool,
-    send: &mut dyn FnMut(Part),
-) {
+/// có, chỉ cần báo mục nào có chữ trong nội dung. Thư mục ở gần được tìm trước.
+/// Tìm trong nội dung thì luồng gọi phải bật COM.
+pub fn search(folder: &Path, view: &View, stop: &AtomicBool, send: &mut dyn FnMut(Part)) {
+    let query = fold(&view.filter);
+    let reads_text = view.find.content && view.has_words();
     let mut part = Part::default();
     let mut total = 0;
     let mut sent = Instant::now();
@@ -50,39 +55,67 @@ pub fn search(
                 continue;
             }
         };
-        if stop.load(Ordering::Relaxed) {
-            return;
-        }
         for entry in entries {
-            if !entry.is_shown(show_hidden) {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            if sent.elapsed() > PAUSE {
+                sent = Instant::now();
+                send(part.cut());
+            }
+            if !entry.is_shown(view.show_hidden) {
                 continue;
             }
             part.seen += 1;
-            let entry = if is_top { entry } else { entry.within(&inside) };
+            let mut entry = if is_top { entry } else { entry.within(&inside) };
             if entry.is_dir() && !entry.is_link() {
                 waiting.push_back(entry.name.clone());
             }
-            if !is_top && matches(&entry.key, query) {
-                part.entries.push(entry);
-                total += 1;
-                if total == LIMIT {
-                    part.is_cut = true;
-                    waiting.clear();
-                    break;
+            if !view.find.fits(&entry, &view.days) {
+                continue;
+            }
+            if !matches(&entry.key, &query) {
+                if !reads_text {
+                    continue;
+                }
+                match content::contains(&folder.join(&entry.name), &entry, &query) {
+                    Some(true) => entry.has_text = true,
+                    Some(false) => continue,
+                    None => {
+                        part.unopened += 1;
+                        continue;
+                    }
                 }
             }
-        }
-        if sent.elapsed() > PAUSE {
-            sent = Instant::now();
-            let next = Part {
-                seen: part.seen,
-                unread: part.unread,
-                is_cut: part.is_cut,
-                ..Default::default()
-            };
-            send(std::mem::replace(&mut part, next));
+            if is_top {
+                if entry.has_text {
+                    part.inside.push(entry.name);
+                }
+                continue;
+            }
+            part.entries.push(entry);
+            total += 1;
+            if total == LIMIT {
+                part.is_cut = true;
+                waiting.clear();
+                break;
+            }
         }
     }
     part.is_last = true;
     send(part);
+}
+
+impl Part {
+    /// Lấy phần đã tìm được để gửi đi, giữ lại các số đếm.
+    fn cut(&mut self) -> Self {
+        let next = Self {
+            seen: self.seen,
+            unread: self.unread,
+            unopened: self.unopened,
+            is_cut: self.is_cut,
+            ..Self::default()
+        };
+        std::mem::replace(self, next)
+    }
 }

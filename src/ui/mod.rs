@@ -2,24 +2,34 @@
 
 mod actions;
 mod app;
+mod batch;
+mod branches;
 mod clipboard;
+mod columns;
 mod controls;
 mod crumbs;
+mod details;
 mod dialogs;
 mod drag;
 mod drop;
+mod headings;
 mod icons;
 mod list;
+mod look;
 mod menus;
 mod notify;
 mod open;
 mod opening;
 mod places;
+mod preview;
+mod previewer;
 mod search;
 mod shell_host;
 mod shell_menu;
+mod split;
 mod tabs;
 mod theme;
+mod thumbs;
 mod worker;
 
 use std::{
@@ -53,10 +63,11 @@ use windows::{
                 GetMessageW, GetWindowThreadProcessId, HDEVNOTIFY, IsIconic, MB_ICONERROR, MB_OK,
                 MINMAXINFO, MSG, MessageBoxW, PostQuitMessage, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL,
                 SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
-                ShowWindow, TranslateMessage, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND,
-                WM_CONTEXTMENU, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
-                WM_DESTROY, WM_DEVICECHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND,
-                WM_GETMINMAXINFO, WM_NOTIFY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SIZE,
+                ShowWindow, TranslateMessage, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
+                WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+                WM_CTLCOLORSTATIC, WM_DESTROY, WM_DEVICECHANGE, WM_DPICHANGED, WM_ENDSESSION,
+                WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_NOTIFY, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
             },
         },
     },
@@ -65,7 +76,7 @@ use windows::{
 
 use crate::{
     list::{search::Part, watch::Watch},
-    model::{entry::Entry, history::Tab, settings::Settings},
+    model::{entry::Entry, history::Tab, place, settings::Settings},
     ops::{Report, Target, own},
     win::{from_wide, known_folder, volume},
 };
@@ -103,6 +114,24 @@ pub enum Event {
         part: Part,
     },
     Icon(PathBuf, i32),
+    /// Hình cho dạng lưới.
+    Picture {
+        key: thumbs::Key,
+        pixels: i32,
+        picture: Option<thumbs::Picture>,
+    },
+    /// Thư mục con của một dòng trong cột trái.
+    Branches {
+        item: isize,
+        path: PathBuf,
+        found: branches::Found,
+    },
+    Details(details::Batch),
+    /// Nội dung cho khung xem trước.
+    Preview {
+        run: u64,
+        loaded: previewer::Loaded,
+    },
     Drives(Vec<volume::Drive>),
     /// Lối tắt vừa mở dẫn tới thư mục này.
     Folder(PathBuf),
@@ -146,6 +175,10 @@ pub struct App {
     redo: Option<String>,
     message: String,
     places: Vec<places::Place>,
+    /// Số mục luôn có trong `places`; sau đó là các thư mục con đã bung ra.
+    fixed_places: usize,
+    branches: branches::Branches,
+    reading: details::Reading,
     drives: Vec<volume::Drive>,
     /// Đang đổi tên tại chỗ: hoãn đọc lại danh sách.
     editing: Option<Target>,
@@ -220,7 +253,10 @@ pub fn run() -> Result<()> {
                 None => PathBuf::from(path),
             },
         )
-        .filter(|path| path.is_dir());
+        .and_then(|path| match place::named(&path.to_string_lossy()) {
+            Some(place) => Some(place),
+            None => path.is_dir().then_some(path),
+        });
     if hand_over(asked.as_deref()) {
         return Ok(());
     }
@@ -249,6 +285,8 @@ pub fn run() -> Result<()> {
             Error::new(windows::Win32::Foundation::E_FAIL, "Không tạo được luồng")
         })?;
         list::start(icons::start(mail.clone()));
+        thumbs::start(&mail);
+        preview::start(&mail);
         let tabs: Vec<Tab> = settings.tabs.iter().cloned().map(Tab::new).collect();
         let active = settings.active.min(tabs.len() - 1);
         APP.set(Some(App {
@@ -270,6 +308,9 @@ pub fn run() -> Result<()> {
             redo: None,
             message: String::new(),
             places: Vec::new(),
+            fixed_places: 0,
+            branches: branches::Branches::default(),
+            reading: details::Reading::default(),
             drives: Vec::new(),
             editing: None,
             renaming: None,
@@ -370,10 +411,30 @@ fn drain() {
                     list::set_icon(ui, &path, icon);
                 }
             }
+            Event::Picture {
+                key,
+                pixels,
+                picture,
+            } => {
+                if let Some(ui) = with(|app| app.ui) {
+                    thumbs::arrived(ui, key, pixels, picture.as_ref());
+                }
+            }
+            Event::Branches { item, path, found } => {
+                with(|app| app.branched(item, &path, found));
+            }
+            Event::Details(batch) => {
+                with(|app| app.detailed(batch));
+            }
+            Event::Preview { run, loaded } => preview::loaded(run, loaded),
             Event::Drives(drives) => {
                 with(|app| {
+                    let changed = drives != app.drives;
                     app.drives = drives;
                     app.show_places();
+                    if changed && place::is_computer(&app.folder()) {
+                        app.refresh();
+                    }
                 });
             }
             Event::Folder(path) => {
@@ -463,6 +524,7 @@ extern "system" fn window_proc(
             WM_SELECTION => {
                 list::selection_seen();
                 with(|app| app.show_status());
+                preview::follow();
             }
             WM_SELECT_STEM => {
                 if let Some(ui) = with(|app| app.ui) {
@@ -502,7 +564,7 @@ extern "system" fn window_proc(
             }
             WM_DPICHANGED => {
                 let area = *(lparam.0 as *const RECT);
-                with(|app| app.ui.change_dpi((wparam.0 & 0xFFFF) as i32));
+                with(|app| app.change_dpi((wparam.0 & 0xFFFF) as i32));
                 let _ = SetWindowPos(
                     window,
                     None,
@@ -513,6 +575,12 @@ extern "system" fn window_proc(
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
                 with(|app| app.ui.layout());
+            }
+            WM_SETCURSOR | WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_CAPTURECHANGED => {
+                if split::mouse(message, wparam, lparam) {
+                    return LRESULT(1);
+                }
+                return DefWindowProcW(window, message, wparam, lparam);
             }
             WM_ERASEBKGND if theme::is_dark() => {
                 theme::erase(window, wparam);
@@ -585,7 +653,7 @@ extern "system" fn window_proc(
                         let _ = ShowWindow(window, SW_RESTORE);
                     }
                     let _ = SetForegroundWindow(window);
-                    if path.is_absolute() {
+                    if path.is_absolute() || place::is_virtual(&path) {
                         with(|app| app.new_tab(path));
                     }
                     return LRESULT(1);
@@ -619,6 +687,7 @@ extern "system" fn window_proc(
             }
             WM_DESTROY => {
                 drop::stop(window);
+                preview::stop();
                 with(|app| app.stop_watch());
                 PostQuitMessage(0);
             }

@@ -1,5 +1,7 @@
 //! Phím tắt, menu chuột phải và menu chính. Mọi lệnh đi qua `actions::run`.
 
+use std::path::Path;
+
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::{
     Win32::{
@@ -26,13 +28,13 @@ use windows::{
 
 use crate::model::{
     drag::{Action, Allowed},
-    settings::IconSize,
+    place,
 };
 
 use super::{
-    WM_ADDRESS_LEFT, actions, clipboard,
+    WM_ADDRESS_LEFT, actions, clipboard, columns,
     controls::{ID_ADDRESS, ID_BANNER, ID_FILTER, Ui, send},
-    crumbs, list, notify, places,
+    crumbs, list, look, notify, places,
     shell_menu::{self, Shape},
     theme, with,
 };
@@ -60,6 +62,7 @@ commands! {
     CopyPath, Properties, Pin, SelectAll, Stop,
     ShowHidden, Sandbox, PickSandbox, ShowJournal, ClearJournal, About,
     OpenPlace, IconsSmall, IconsMedium, IconsLarge, IconsBigger, ShellMenu, IconsSmaller,
+    IconsGrid, IconsBigGrid, FindMenu, Preview, Restore, EmptyBin,
 }
 
 fn is_down(key: VIRTUAL_KEY) -> bool {
@@ -104,6 +107,7 @@ pub fn shortcut(ui: Ui, message: &MSG) -> bool {
             VK_RIGHT => Command::Forward,
             VK_UP => Command::Up,
             VK_RETURN if !in_input => Command::Properties,
+            _ if letter == 'P' => Command::Preview,
             _ => return false,
         },
         (true, _, false) if key == VK_TAB => {
@@ -187,14 +191,17 @@ pub fn command_message(window: HWND, wparam: WPARAM) {
 pub struct Popup(pub HMENU);
 
 impl Popup {
-    fn new() -> Option<Self> {
+    pub fn new() -> Option<Self> {
         // SAFETY: hủy ở `drop`.
         unsafe { CreatePopupMenu() }.ok().map(Self)
     }
     fn add(&self, command: Command, text: &str, enabled: bool) {
         self.add_checked(command, text, enabled, false);
     }
-    fn add_checked(&self, command: Command, text: &str, enabled: bool, checked: bool) {
+    pub fn add_checked(&self, command: Command, text: &str, enabled: bool, checked: bool) {
+        self.add_id(command.id(), text, enabled, checked);
+    }
+    pub fn add_id(&self, id: usize, text: &str, enabled: bool, checked: bool) {
         let mut flags = MF_STRING;
         if !enabled {
             flags |= MF_GRAYED;
@@ -204,10 +211,10 @@ impl Popup {
         }
         // Dấu & trong tên thư mục không phải phím tắt.
         // SAFETY: menu còn sống; chuỗi sống tới hết câu lệnh.
-        let _ = unsafe { AppendMenuW(self.0, flags, command.id(), &HSTRING::from(text)) };
+        let _ = unsafe { AppendMenuW(self.0, flags, id, &HSTRING::from(text)) };
     }
     /// Gắn menu con; menu cha hủy thì menu con hủy theo.
-    fn add_menu(&self, text: &str, menu: Self) {
+    pub fn add_menu(&self, text: &str, menu: Self) {
         // SAFETY: hai menu còn sống; chuỗi sống tới hết câu lệnh.
         let added =
             unsafe { AppendMenuW(self.0, MF_POPUP, menu.0.0 as usize, &HSTRING::from(text)) };
@@ -215,15 +222,12 @@ impl Popup {
             std::mem::forget(menu);
         }
     }
-    fn line(&self) {
+    pub fn line(&self) {
         // SAFETY: menu còn sống.
         let _ = unsafe { AppendMenuW(self.0, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     fn show(&self, window: HWND, at: POINT) -> Option<Command> {
-        self.show_as(window, at, TPM_LEFTALIGN)
-    }
-    fn show_as(&self, window: HWND, at: POINT, align: TRACK_POPUP_MENU_FLAGS) -> Option<Command> {
-        Command::from_id(self.track(window, at, align) as usize)
+        Command::from_id(self.show_id(window, at) as usize)
     }
     /// Mã của mục được chọn, 0 là không chọn.
     pub fn show_id(&self, window: HWND, at: POINT) -> u32 {
@@ -270,8 +274,13 @@ pub fn context(control: HWND, lparam: LPARAM) {
             y: i32::from((lparam.0 >> 16) as i16),
         }
     };
-    if control == ui.list {
-        shell_menu::open(ui, at, shape(ui));
+    if control == columns::header(ui) {
+        look::header_menu(ui.window, at);
+    } else if control == ui.list {
+        match with(|app| app.folder()) {
+            Some(folder) if place::is_virtual(&folder) => virtual_menu(ui, at, &folder),
+            _ => shell_menu::open(ui, at, shape(ui)),
+        }
     } else if control == ui.places {
         let index = if from_keyboard {
             places::chosen(ui)
@@ -374,7 +383,15 @@ pub fn list_popup(shape: Shape) -> Option<(Popup, u32)> {
             menu.add(Command::Unzip, "Giải nén ra thư mục mới", true);
         }
         menu.line();
-        menu.add(Command::Rename, "Đổi tên\tF2", one);
+        menu.add(
+            Command::Rename,
+            if one {
+                "Đổi tên\tF2"
+            } else {
+                "Đổi tên nhiều mục...\tF2"
+            },
+            true,
+        );
         menu.add(Command::Recycle, "Xóa vào Thùng rác\tDelete", true);
         menu.line();
         menu.add(Command::CopyPath, "Chép đường dẫn", true);
@@ -407,6 +424,40 @@ pub fn show_plain(ui: Ui, at: POINT, shape: Shape) {
     }
 }
 
+/// Menu trong This PC và Thùng rác.
+fn virtual_menu(ui: Ui, at: POINT, folder: &Path) {
+    let Some(menu) = Popup::new() else {
+        return;
+    };
+    let shape = shape(ui);
+    let (any, one) = (shape.has(Shape::ANY), shape.has(Shape::ONE));
+    if place::is_bin(folder) {
+        if any {
+            menu.add(Command::Restore, "Khôi phục về chỗ cũ", true);
+            menu.add(Command::DeleteForever, "Xóa hẳn...\tDelete", true);
+            menu.line();
+        }
+        menu.add(
+            Command::EmptyBin,
+            "Dọn sạch Thùng rác...",
+            !list::is_empty(),
+        );
+    } else if one {
+        menu.add(Command::Open, "Mở\tEnter", true);
+        menu.add(Command::OpenInTab, "Mở trong tab mới", true);
+        menu.add(Command::Pin, "Ghim", true);
+    }
+    if one {
+        menu.add(Command::Properties, "Thuộc tính\tAlt+Enter", true);
+    }
+    if !any {
+        menu.add(Command::Refresh, "Đọc lại\tF5", true);
+    }
+    if let Some(command) = menu.show(ui.window, at) {
+        actions::run(command);
+    }
+}
+
 fn place_menu(ui: Ui, at: POINT, index: usize) {
     let place = with(|app| app.places.get(index).cloned()).flatten();
     let Some((place, path)) = place.and_then(|place| Some((place.clone(), place.path?))) else {
@@ -416,11 +467,12 @@ fn place_menu(ui: Ui, at: POINT, index: usize) {
         return;
     };
     menu.add(Command::OpenInTab, "Mở trong tab mới", true);
-    menu.add(
-        Command::Pin,
-        if place.pinned { "Bỏ ghim" } else { "Ghim" },
-        true,
-    );
+    if place::is_bin(&path) {
+        menu.add(Command::EmptyBin, "Dọn sạch Thùng rác...", true);
+    } else if !place::is_virtual(&path) {
+        let text = if place.pinned { "Bỏ ghim" } else { "Ghim" };
+        menu.add(Command::Pin, text, true);
+    }
     match menu.show(ui.window, at) {
         Some(Command::OpenInTab) => {
             with(|app| app.new_tab(path));
@@ -428,6 +480,7 @@ fn place_menu(ui: Ui, at: POINT, index: usize) {
         Some(Command::Pin) => {
             with(|app| app.pin(&path, !place.pinned));
         }
+        Some(Command::EmptyBin) => actions::run(Command::EmptyBin),
         _ => {}
     }
 }
@@ -439,14 +492,12 @@ pub fn main_menu() {
             app.ui,
             app.settings.show_hidden,
             app.settings.sandbox_on,
-            app.settings.icons,
             app.settings.shell_menu,
             app.undo.clone(),
             app.redo.clone(),
         )
     });
-    let (Some((ui, hidden, sandbox, icons, shell_menu, undo, redo)), Some(menu)) =
-        (state, Popup::new())
+    let (Some((ui, hidden, sandbox, shell_menu, undo, redo)), Some(menu)) = (state, Popup::new())
     else {
         return;
     };
@@ -468,16 +519,7 @@ pub fn main_menu() {
     menu.add(Command::NewFolder, "Thư mục mới\tCtrl+Shift+N", true);
     menu.line();
     menu.add_checked(Command::ShowHidden, "Hiện file ẩn\tCtrl+H", true, hidden);
-    if let Some(sizes) = Popup::new() {
-        for (command, name, size) in [
-            (Command::IconsSmall, "Nhỏ", IconSize::Small),
-            (Command::IconsMedium, "Vừa", IconSize::Medium),
-            (Command::IconsLarge, "Lớn", IconSize::Large),
-        ] {
-            sizes.add_checked(command, name, true, size == icons);
-        }
-        menu.add_menu("Cỡ icon (Ctrl + lăn chuột)", sizes);
-    }
+    with(|app| look::add_views(&menu, app));
     // Ở chế độ thử thì các mục của Windows tắt, vì chúng sửa được file ở mọi nơi.
     menu.add_checked(
         Command::ShellMenu,
@@ -498,9 +540,7 @@ pub fn main_menu() {
         x: area.right,
         y: area.bottom,
     };
-    if let Some(command) = menu.show_as(ui.window, at, TPM_RIGHTALIGN) {
-        actions::run(command);
-    }
+    look::picked(menu.track(ui.window, at, TPM_RIGHTALIGN) as usize);
 }
 
 /// Thả bằng nút chuột phải: hỏi chép hay chuyển. `None` là hủy.

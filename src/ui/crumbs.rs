@@ -28,6 +28,7 @@ use super::{
     notify::cancel_edit,
     with,
 };
+use crate::model::place;
 
 /// Mã của nút đầu dãy; các nút sau cộng dần theo cấp thư mục.
 const FIRST: usize = 1000;
@@ -51,9 +52,10 @@ pub fn show(bar: HWND, folder: &Path) {
     }
 }
 
-/// Các cấp từ gốc ổ đĩa tới thư mục đang xem.
+/// Các cấp từ This PC tới thư mục đang xem.
 fn levels(folder: &Path) -> Vec<PathBuf> {
-    let mut levels: Vec<PathBuf> = folder.ancestors().map(Path::to_owned).collect();
+    let up = |path: &PathBuf| place::parent(path);
+    let mut levels: Vec<PathBuf> = std::iter::successors(Some(folder.to_owned()), up).collect();
     levels.reverse();
     levels.truncate(DEEPEST);
     levels
@@ -88,10 +90,7 @@ fn fill(bar: HWND, levels: &[PathBuf], hidden: usize) {
         let mut text = if index < hidden {
             "…".to_owned()
         } else {
-            level.file_name().map_or_else(
-                || level.to_string_lossy().trim_end_matches('\\').to_owned(),
-                |name| name.to_string_lossy().into_owned(),
-            )
+            place::title(level).trim_end_matches('\\').to_owned()
         };
         if index + 1 < levels.len() {
             text += "  ›";
