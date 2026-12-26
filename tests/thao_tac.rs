@@ -151,6 +151,36 @@ fn vung_thu_va_vung_cam() {
         );
         assert!(path.exists());
     }
+    // Các thư mục thật của tài khoản trên máy này, khi chế độ thử tắt.
+    let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    let system = [
+        profile.clone(),
+        profile.join("Desktop"),
+        profile.join("Documents"),
+        profile.join("Downloads"),
+        profile.join("AppData"),
+        profile.join(r"AppData\Local"),
+        PathBuf::from(r"C:\ProgramData"),
+        PathBuf::from(r"C:\Program Files (x86)"),
+        PathBuf::from(r"C:\Windows\System32"),
+        std::env::current_exe().unwrap(),
+    ];
+    let mut checked = 0;
+    for path in system.iter().filter(|path| path.exists()) {
+        checked += 1;
+        let rename = Job::Rename(target(path), "doi-ten".into());
+        let moved = Job::Move(vec![path.clone()], lab.0.clone());
+        for job in [Job::Recycle(vec![target(path)]), rename, moved] {
+            assert!(!app.run(job).problems.is_empty(), "{}", path.display());
+            assert!(path.exists(), "{}", path.display());
+        }
+    }
+    assert!(checked >= 8, "chỉ thấy {checked} thư mục hệ thống");
+    for folder in [r"C:\Windows", r"C:\Program Files", r"C:\ProgramData"] {
+        let report = app.run(Job::Copy(vec![outside.clone()], folder.into()));
+        assert!(!report.problems.is_empty(), "{folder}");
+        assert!(!Path::new(folder).join("canh.txt").exists());
+    }
     let shared = PathBuf::from(r"\\localhost\C$\Windows\notepad.exe");
     assert!(
         !app.run(Job::DeleteForever(vec![target(&shared)]))

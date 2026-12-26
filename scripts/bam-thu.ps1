@@ -15,6 +15,8 @@ public static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr size, StringBuilder text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr w, StringBuilder text, int size);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     public static string Text(IntPtr w) { var b = new StringBuilder(600); SendMessageW(w, 13, (IntPtr)600, b); return b.ToString(); }
 }
 "@
@@ -151,6 +153,57 @@ try {
     # Hộp báo lỗi đang ở trên cùng: bấm thẳng vào nó, không đưa cửa sổ chính lên.
     foreach ($up in 0, 2) { [Win]::keybd_event($Escape, 0, $up, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 300
+    Close
+
+    # Bản 1.0 tắt chế độ thử: xóa được ở thư mục thường, vẫn lấy lại được.
+    $settings = Join-Path $env:QCFILE_DU_LIEU "cai-dat.txt"
+    if ((Get-Content $settings -Raw) -notlike "*che-do-thu=co*") { throw "Mở bản mới mà chế độ thử tự tắt" }
+    Remove-Item $settings
+    $sub = Join-Path $outside "Con"
+    New-Item $sub -ItemType Directory | Out-Null
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $outside "zz.lnk"))
+    $link.TargetPath = $other
+    $link.Save()
+    Open $outside
+    Wait-For "mở thư mục khi không có file cài đặt" { (Status) -like "3 mục*" }
+    Find "cam"
+    Press @($Delete)
+    Wait-For "xóa được khi chế độ thử tắt sẵn" { -not (Test-Path (Join-Path $outside "cam.txt")) }
+    Press @($Ctrl, 90)
+    Wait-For "Ctrl+Z lấy lại" { Test-Path (Join-Path $outside "cam.txt") }
+    Wait-For "danh sách có lại 3 mục" { (Status) -like "3 mục*" }
+
+    # Dãy thư mục trên thanh địa chỉ.
+    function Title { $script:app.Refresh(); $script:app.MainWindowTitle }
+    function Click([IntPtr]$Control, [int]$X, [int]$Y) {
+        $at = [IntPtr](($Y -shl 16) -bor $X)
+        [Win]::PostMessageW($Control, 0x201, [IntPtr]1, $at) | Out-Null
+        [Win]::PostMessageW($Control, 0x202, [IntPtr]0, $at) | Out-Null
+    }
+    Find "zz"
+    Press @($Enter)
+    Wait-For "lối tắt tới thư mục mở ngay trong app" { (Title) -like "Kho*" }
+    Save-Shot "thanh-dia-chi.png"
+    $main = $script:app.MainWindowHandle
+    $bar = [Win]::FindWindowEx($main, [IntPtr]::Zero, "ToolbarWindow32", $null)
+    $box = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Edit", $null)
+    $size = New-Object Win+Rect
+    [Win]::GetWindowRect($bar, [ref]$size) | Out-Null
+    if ([Win]::IsWindowVisible($box)) { throw "Ô gõ hiện khi chưa bấm" }
+    Click $bar 12 10
+    Wait-For "bấm một nút trên thanh địa chỉ thì sang thư mục đó" { (Title) -notlike "Kho*" }
+    Press @(18, 37)
+    Wait-For "Alt+trái quay lại" { (Title) -like "Kho*" }
+    Press @($Ctrl, 76)
+    Wait-For "Ctrl+L hiện ô gõ" { [Win]::IsWindowVisible($box) }
+    Press @($Escape)
+    Wait-For "Esc trả lại dãy thư mục" { [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($box) }
+    Press @(18, 38)
+    Wait-For "Alt+lên về thư mục cha" { (Title) -like "thu -*" }
+    Click $bar ($size.Right - $size.Left - 6) 10
+    Wait-For "bấm chỗ trống thì gõ được đường dẫn" { [Win]::IsWindowVisible($box) }
+    Save-Shot "o-go-dia-chi.png"
+    Press @($Escape)
     Close
 
     # Đo tốc độ.

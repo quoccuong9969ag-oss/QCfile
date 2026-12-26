@@ -11,7 +11,7 @@ pub struct Settings {
     pub pins: Vec<PathBuf>,
     pub sort: Sort,
     pub show_hidden: bool,
-    /// Chế độ thử. Trước bản 1.0 thì bật sẵn.
+    /// Chế độ thử. Từ bản 1.0 tắt sẵn; người đang bật thì vẫn giữ nguyên.
     pub sandbox_on: bool,
     pub sandbox: PathBuf,
     /// Trái, trên, rộng, cao, tính theo màn hình 96 dpi cho rộng và cao.
@@ -28,7 +28,7 @@ impl Default for Settings {
             pins: Vec::new(),
             sort: Sort::default(),
             show_hidden: false,
-            sandbox_on: env!("CARGO_PKG_VERSION_MAJOR") == "0",
+            sandbox_on: false,
             sandbox: PathBuf::new(),
             window: None,
             maximized: false,
@@ -41,7 +41,11 @@ const COLUMNS: [&str; 4] = ["ten", "ngay", "loai", "co"];
 
 impl Settings {
     pub fn parse(text: &str) -> Self {
-        let mut settings = Self::default();
+        // File cài đặt hỏng, mất dòng này thì coi như đang bật: thà chặn nhầm còn hơn sửa nhầm.
+        let mut settings = Self {
+            sandbox_on: true,
+            ..Self::default()
+        };
         for line in text.trim_start_matches('\u{feff}').lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -138,6 +142,6 @@ mod tests {
         assert_eq!((settings.tabs.len(), settings.active), (1, 0));
         assert_eq!(settings.window, None);
         assert_eq!(settings.columns, Settings::default().columns);
-        assert!(settings.sandbox_on, "trước 1.0 phải bật chế độ thử");
+        assert!(settings.sandbox_on, "không rõ thì bật chế độ thử");
     }
 }

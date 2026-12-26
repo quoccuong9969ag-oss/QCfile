@@ -17,8 +17,8 @@ use windows::Win32::{
 use super::actions::{run, ui};
 use super::{
     WM_RENAME, WM_SELECT_STEM,
-    controls::{ID_LIST, ID_PLACES, ID_TABS, Ui, send},
-    dialogs, list,
+    controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, send},
+    crumbs, dialogs, list,
     menus::{self, Command},
     places, with,
 };
@@ -179,6 +179,7 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
             }
             _ => return None,
         },
+        ID_CRUMBS if code == NM_CLICK => crumbs::clicked_blank(ui()?, header, lparam),
         ID_PLACES => match code {
             NM_CLICK | NM_RETURN => {
                 let ui = ui()?;

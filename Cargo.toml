@@ -1,6 +1,6 @@
 [package]
 name = "qcfile"
-version = "0.8.0"
+version = "1.0.0"
 edition = "2024"
 description = "Quản lý file nhẹ cho Windows 10, chạy cạnh File Explorer"
 publish = false

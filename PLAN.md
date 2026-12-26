@@ -488,7 +488,7 @@ Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows S
 
 ## B16. Khác với kế hoạch và phần chưa làm
 
-- Thanh địa chỉ là ô gõ, chưa phải dãy thư mục bấm được.
-- Lối tắt `.lnk` tới thư mục mở bằng Explorer.
+- 1.0: nâng từ 0.x thì giữ chế độ thử như người dùng đang đặt; cài mới thì tắt sẵn. File cài đặt hỏng thì bật.
+- Giai đoạn 7 (bộ thử tự động trên máy chủ dự án) không làm: chủ dự án tự dùng thử rồi yêu cầu đi tiếp tới 1.0.
 - Vùng thử của bản debug tắt được như bản thường, vì bài thử đã dùng thư mục tạm riêng.
 - Chưa thử: Windows 10, USB thật, ổ mạng thật, OneDrive, màn hình nhiều mức phóng to, máy yếu.
