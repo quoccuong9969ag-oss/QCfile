@@ -12,8 +12,15 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
-        System::{LibraryLoader::GetModuleHandleW, Ole::OleInitialize},
+        Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
+                Thread32Next,
+            },
+            LibraryLoader::GetModuleHandleW,
+            Ole::OleInitialize,
+        },
         UI::{
             Shell::{
                 CMF_EXTENDEDVERBS, CMF_ITEMMENU, CMF_NODEFAULT, CMF_NORMAL, CMIC_MASK_PTINVOKE,
@@ -24,10 +31,10 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DeleteMenu, GetForegroundWindow, GetMenuItemCount,
-                GetMenuItemInfoW, HMENU, MENUITEMINFOW, MF_BYPOSITION, MFT_SEPARATOR, MIIM_FTYPE,
-                MIIM_ID, MIIM_SUBMENU, RegisterClassExW, SW_SHOWNORMAL, SetForegroundWindow,
-                WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WNDCLASSEXW,
-                WS_EX_TOOLWINDOW, WS_POPUP,
+                GetMenuItemInfoW, GetMenuStringW, HMENU, MENUITEMINFOW, MF_BYCOMMAND,
+                MF_BYPOSITION, MFT_SEPARATOR, MIIM_FTYPE, MIIM_ID, MIIM_SUBMENU, RegisterClassExW,
+                SW_SHOWNORMAL, SetForegroundWindow, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM,
+                WM_MENUCHAR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -176,11 +183,41 @@ pub fn run() -> Result<()> {
     // SAFETY: `refs` sống mãi. Đọc số tham chiếu trước khi chạy để biết lúc nào mọi việc đã xong.
     let quiet = unsafe { refs.read_volatile() };
     invoke(&shell, window, &request, id - FIRST);
-    wait_for_windows(|| {
+    // Có phần quên trả tham chiếu, ví dụ menu New. Việc dài như chép file thì có hộp tiến độ, nên
+    // còn tham chiếu mà nửa phút không có cửa sổ nào thì coi như đã xong.
+    wait_for_windows(all_threads, || {
         // SAFETY: `refs` sống mãi.
-        unsafe { refs.read_volatile() > quiet }
+        if unsafe { refs.read_volatile() } > quiet {
+            60
+        } else {
+            4
+        }
     });
     Ok(())
+}
+
+/// Các luồng của tiến trình này: hộp tiến độ của Windows nằm ở luồng khác.
+fn all_threads() -> Vec<u32> {
+    let mut threads = Vec::new();
+    // SAFETY: ảnh chụp danh sách luồng được đóng ở cuối; `entry` là biến cục bộ, cỡ đã điền.
+    unsafe {
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else {
+            return threads;
+        };
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut more = Thread32First(list, &mut entry);
+        while more.is_ok() {
+            if entry.th32OwnerProcessID == std::process::id() {
+                threads.push(entry.th32ThreadID);
+            }
+            more = Thread32Next(list, &mut entry);
+        }
+        let _ = CloseHandle(list);
+    }
+    threads
 }
 
 /// Cửa sổ ẩn nhận thông điệp của menu.
@@ -321,6 +358,16 @@ fn is_ours(shell: &IContextMenu, offset: u32) -> bool {
     OURS.contains(&verb(shell, offset).as_str())
 }
 
+/// Mục "Mở bằng" của Windows. Khi là menu con, nó có thể không có tên cố định: nhận theo chữ tiếng
+/// Anh; ngôn ngữ khác thì cùng lắm hiện cả hai mục.
+fn is_open_with(menu: HMENU, shell: &IContextMenu, index: i32, info: &MENUITEMINFOW) -> bool {
+    let mut text = [0u16; 32];
+    // SAFETY: menu còn sống; bộ đệm là biến cục bộ.
+    unsafe { GetMenuStringW(menu, index as u32, Some(&mut text), MF_BYPOSITION) };
+    let text = from_wide(&text).to_string_lossy().replace('&', "");
+    text.trim_end_matches('.') == "Open with" || verb(shell, info.wID - FIRST) == "openas"
+}
+
 /// Bỏ các mục QCfile đã có, rồi bỏ vạch ngăn thừa.
 fn tidy(menu: HMENU, shell: &IContextMenu, place: i32, added: i32, shape: Shape) {
     let info = |index: i32| {
@@ -343,6 +390,11 @@ fn tidy(menu: HMENU, shell: &IContextMenu, place: i32, added: i32, shape: Shape)
         let Some(info) = info(index).filter(|info| (FIRST..=LAST).contains(&info.wID)) else {
             continue;
         };
+        if is_open_with(menu, shell, index, &info) {
+            // SAFETY: menu còn sống. Windows có mục này đầy đủ hơn, hiện sẵn các app mở được.
+            let _ = unsafe { DeleteMenu(menu, Command::OpenWith.id() as u32, MF_BYCOMMAND) };
+            continue;
+        }
         if info.fType.contains(MFT_SEPARATOR) || !info.hSubMenu.is_invalid() {
             continue;
         }

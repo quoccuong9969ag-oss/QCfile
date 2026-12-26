@@ -327,6 +327,7 @@ try {
     foreach ($name in "Send to*>", "Create shortcut*", "Xóa vào Thùng rác*", "Đổi tên*", "Thuộc tính*") {
         if (-not ($items -like $name)) { throw "Menu thiếu $name" }
     }
+    if (@($items -like "Open with*").Count + @($items -like "Mở bằng*").Count -ne 1) { throw "Phải có đúng một mục mở bằng app khác" }
     foreach ($name in "Delete", "Rename", "Cut", "Copy", "Properties", "Open") {
         if ($items -contains $name) { throw "Còn mục $name của Windows, sẽ không qua phần chống mất file" }
     }
@@ -375,7 +376,7 @@ try {
     Move-To $sub $at
     Tap @($Enter)
     Wait-For "New tạo file mới" { @(Get-ChildItem $empty -Filter *.txt).Count -eq 1 }
-    Wait-For "đóng menu New" { Only-Main }
+    Wait-For "tiến trình menu New tự thoát" { Only-Main } 50
     Close
 
     # Mở lên đã phóng to thì các phần bên trong phải phủ hết cửa sổ, và lần sau vẫn phóng to.
