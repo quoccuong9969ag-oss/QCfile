@@ -5,11 +5,11 @@ use windows::Win32::{
     Graphics::Gdi::ScreenToClient,
     UI::{
         Controls::{
-            LVIF_STATE, LVM_CANCELEDITLABEL, LVM_GETEDITCONTROL, LVN_BEGINLABELEDITW,
-            LVN_COLUMNCLICK, LVN_ENDLABELEDITW, LVN_GETDISPINFOW, LVN_ITEMCHANGED, LVN_ODFINDITEMW,
-            LVN_ODSTATECHANGED, NM_CLICK, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR,
-            NMLISTVIEW, NMLVDISPINFOW, NMLVFINDITEMW, TCHITTESTINFO, TCM_GETCURSEL, TCM_HITTEST,
-            TCN_SELCHANGE,
+            LVIF_STATE, LVM_CANCELEDITLABEL, LVM_GETEDITCONTROL, LVN_BEGINDRAG,
+            LVN_BEGINLABELEDITW, LVN_BEGINRDRAG, LVN_COLUMNCLICK, LVN_ENDLABELEDITW,
+            LVN_GETDISPINFOW, LVN_ITEMCHANGED, LVN_ODFINDITEMW, LVN_ODSTATECHANGED, NM_CLICK,
+            NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR, NMLISTVIEW, NMLVDISPINFOW,
+            NMLVFINDITEMW, TCHITTESTINFO, TCM_GETCURSEL, TCM_HITTEST, TCN_SELCHANGE,
         },
         WindowsAndMessaging::{GetCursorPos, PostMessageW},
     },
@@ -19,7 +19,7 @@ use super::actions::{run, ui};
 use super::{
     WM_RENAME, WM_SELECT_STEM,
     controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, field_at, send},
-    crumbs, dialogs, list,
+    crumbs, dialogs, drag, list,
     menus::{self, Command},
     places, theme, with,
 };
@@ -89,14 +89,20 @@ pub fn cancel_edit(ui: Ui) {
 }
 
 pub fn tab_under_mouse(ui: Ui) -> usize {
-    let mut info = TCHITTESTINFO::default();
     let mut point = POINT::default();
     // SAFETY: `point` là biến cục bộ.
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-        let _ = ScreenToClient(ui.tabs, &mut point);
-    }
-    info.pt = point;
+    let _ = unsafe { GetCursorPos(&mut point) };
+    tab_at(ui, point)
+}
+
+/// Tab ở một điểm trên màn hình; `usize::MAX` là không có.
+pub fn tab_at(ui: Ui, at: POINT) -> usize {
+    let mut info = TCHITTESTINFO {
+        pt: at,
+        ..Default::default()
+    };
+    // SAFETY: `info` là biến cục bộ.
+    let _ = unsafe { ScreenToClient(ui.tabs, &mut info.pt) };
     send(ui.tabs, TCM_HITTEST, 0, &raw mut info as isize) as usize
 }
 
@@ -140,6 +146,7 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
                 with(|app| app.sort_by(column));
             }
             NM_DBLCLK => run(Command::Open),
+            LVN_BEGINDRAG | LVN_BEGINRDRAG => drag::begin(ui()?),
             LVN_BEGINLABELEDITW => {
                 // SAFETY: LVN_BEGINLABELEDITW luôn đi với NMLVDISPINFOW.
                 let row = unsafe { (*(lparam.0 as *const NMLVDISPINFOW)).item.iItem };

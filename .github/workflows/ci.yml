@@ -81,6 +81,14 @@ jobs:
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           ./scripts/bam-thu.ps1
+      - name: Kéo thả bằng chuột thật (chỉ trên máy ảo này)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ./scripts/keo-tha.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with:

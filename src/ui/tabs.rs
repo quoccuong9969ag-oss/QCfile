@@ -134,15 +134,17 @@ impl App {
         self.save();
     }
 
-    /// Giao việc cho luồng thao tác.
-    pub fn submit(&mut self, job: Job, clipboard: u32) {
+    /// Giao việc cho luồng thao tác. Trả về số thứ tự của việc, so với `App::finished`.
+    pub fn submit(&mut self, job: Job, clipboard: u32) -> u64 {
         self.busy += 1;
+        self.submitted += 1;
         self.say(if self.busy > 1 {
             "Đã xếp hàng, chờ việc trước xong."
         } else {
             "Đang làm..."
         });
         self.worker.run(job, clipboard);
+        self.submitted
     }
 
     pub fn sort_by(&mut self, column: usize) {

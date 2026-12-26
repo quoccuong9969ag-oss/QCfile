@@ -119,10 +119,13 @@ pub fn run<A: Ask>(
             .add(if is_move { "chuyển" } else { "chép" }, steps);
     }
     let verb = if is_move { "chuyển" } else { "chép" };
+    let place = name_of(&folder);
     report.message = match (done, merged) {
         (0, _) => format!("Chưa {verb} được mục nào."),
-        (n, true) => format!("Đã {verb} {n} mục. Có gộp thư mục nên không hoàn tác được."),
-        (n, false) => format!("Đã {verb} {n} mục. Ctrl+Z để hoàn tác."),
+        (n, true) => {
+            format!("Đã {verb} {n} mục vào {place}. Có gộp thư mục nên không hoàn tác được.")
+        }
+        (n, false) => format!("Đã {verb} {n} mục vào {place}. Ctrl+Z để hoàn tác."),
     };
     report.finished = report.problems.is_empty() && done == items.len();
     report

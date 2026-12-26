@@ -24,7 +24,10 @@ use windows::{
     core::{HSTRING, PCWSTR},
 };
 
-use crate::model::settings::IconSize;
+use crate::model::{
+    drag::{Action, Allowed},
+    settings::IconSize,
+};
 
 use super::{
     WM_ADDRESS_LEFT, actions, clipboard,
@@ -497,6 +500,20 @@ pub fn main_menu() {
     };
     if let Some(command) = menu.show_as(ui.window, at, TPM_RIGHTALIGN) {
         actions::run(command);
+    }
+}
+
+/// Thả bằng nút chuột phải: hỏi chép hay chuyển. `None` là hủy.
+pub fn asks_drop(window: HWND, at: POINT, allowed: Allowed) -> Option<Action> {
+    let menu = Popup::new()?;
+    menu.add(Command::Copy, "Chép vào đây", allowed.can_copy);
+    menu.add(Command::Cut, "Chuyển vào đây", allowed.can_move);
+    menu.line();
+    menu.add(Command::Stop, "Hủy", true);
+    match menu.show(window, at)? {
+        Command::Copy => Some(Action::Copy),
+        Command::Cut => Some(Action::Move),
+        _ => None,
     }
 }
 
