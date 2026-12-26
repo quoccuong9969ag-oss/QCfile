@@ -14,6 +14,7 @@ mod open;
 mod opening;
 mod places;
 mod tabs;
+mod theme;
 mod worker;
 
 use std::{
@@ -48,9 +49,9 @@ use windows::{
                 MINMAXINFO, MSG, MessageBoxW, PostQuitMessage, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL,
                 SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
                 ShowWindow, TranslateMessage, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND,
-                WM_CONTEXTMENU, WM_COPYDATA, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DEVICECHANGE,
-                WM_DPICHANGED, WM_ENDSESSION, WM_GETMINMAXINFO, WM_NOTIFY, WM_QUERYENDSESSION,
-                WM_SIZE,
+                WM_CONTEXTMENU, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+                WM_DESTROY, WM_DEVICECHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND,
+                WM_GETMINMAXINFO, WM_NOTIFY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SIZE,
             },
         },
     },
@@ -184,7 +185,13 @@ fn hand_over(path: Option<&Path>) -> bool {
 pub fn run() -> Result<()> {
     let asked = env::args_os()
         .nth(1)
-        .map(PathBuf::from)
+        // `"C:\"` trên dòng lệnh thành `C:"`: dấu \ cuối bị hiểu là để giữ dấu ngoặc kép.
+        .map(
+            |path| match path.to_str().and_then(|text| text.strip_suffix('"')) {
+                Some(text) => PathBuf::from(format!("{text}\\")),
+                None => PathBuf::from(path),
+            },
+        )
         .filter(|path| path.is_dir());
     if hand_over(asked.as_deref()) {
         return Ok(());
@@ -461,6 +468,18 @@ extern "system" fn window_proc(
                 );
                 with(|app| app.ui.layout());
             }
+            WM_ERASEBKGND if theme::is_dark() => {
+                theme::erase(window, wparam);
+                return LRESULT(1);
+            }
+            WM_CTLCOLOREDIT if theme::is_dark() => return LRESULT(theme::input_color(wparam)),
+            WM_CTLCOLORBTN if theme::is_dark() => return LRESULT(theme::window_color(wparam)),
+            WM_SETTINGCHANGE => {
+                if let Some(ui) = with(|app| app.ui) {
+                    theme::refresh(ui);
+                }
+                return DefWindowProcW(window, message, wparam, lparam);
+            }
             WM_CTLCOLORSTATIC => {
                 if let Some(Some(brush)) =
                     with(|app| app.ui.banner_color(HWND(lparam.0 as *mut _), wparam))
@@ -473,6 +492,9 @@ extern "system" fn window_proc(
                 if wparam.0 & 0xFFFF == 0 {
                     LAST_FOCUS.set(GetFocus());
                 } else {
+                    if let Some(ui) = with(|app| app.ui) {
+                        theme::refresh(ui);
+                    }
                     // Nơi không theo dõi được thì đọc lại khi quay về cửa sổ.
                     with(|app| {
                         if app.watch.is_none() && app.run > 0 && app.busy == 0 {

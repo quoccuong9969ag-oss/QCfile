@@ -16,6 +16,8 @@ public static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr size, StringBuilder text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr w, StringBuilder text, int size);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, string text);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     public static string Text(IntPtr w) { var b = new StringBuilder(600); SendMessageW(w, 13, (IntPtr)600, b); return b.ToString(); }
 }
@@ -204,6 +206,117 @@ try {
     Wait-For "bấm chỗ trống thì gõ được đường dẫn" { [Win]::IsWindowVisible($box) }
     Save-Shot "o-go-dia-chi.png"
     Press @($Escape)
+    Close
+
+    # Mục Explorer ẩn thì app cũng không hiện, kể cả khi bật hiện file ẩn; file ẩn thường thì hiện.
+    $hidden = Join-Path $root "an"
+    New-Item $hidden -ItemType Directory | Out-Null
+    foreach ($name in "thuong.txt", "an-cua-toi.txt", "he-thong.sys") { "x" | Set-Content (Join-Path $hidden $name) }
+    (Get-Item (Join-Path $hidden "an-cua-toi.txt")).Attributes = "Hidden"
+    (Get-Item (Join-Path $hidden "he-thong.sys")).Attributes = "Hidden, System"
+    Open $hidden
+    Wait-For "lúc đầu chỉ hiện file thường" { (Status) -like "1 mục*" }
+    Press @($Ctrl, 72)
+    Wait-For "Ctrl+H hiện thêm file ẩn của người dùng, không hiện file hệ thống" { (Status) -like "2 mục*" }
+    Close
+    $all = Get-ChildItem C:\ -Force
+    $protected = $all | Where-Object { $_.Attributes -band 2 -and $_.Attributes -band 4 }
+    "ĐO | ổ C: có $($all.Count) mục, không hiện: $($protected.Name -join ', ')" | Out-Host
+    if (-not $protected) { throw "Ổ C: phải có mục hệ thống" }
+    Open "C:\"
+    Wait-For "ổ C: hiện đúng các mục Explorer hiện" { (Status) -like "$($all.Count - $protected.Count) mục*" }
+
+    # Sáng, tối. Đo độ sáng từng phần của cửa sổ: nền là màu gặp nhiều nhất, chữ là màu xa nền nhất.
+    $personal = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    function Set-Light([int]$Value) {
+        New-Item $personal -Force | Out-Null
+        Set-ItemProperty $personal AppsUseLightTheme $Value -Type DWord
+        [Win]::SendMessage($script:app.MainWindowHandle, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet") | Out-Null
+        Start-Sleep -Milliseconds 600
+    }
+    function Measure-Area([Drawing.Bitmap]$Image, [int]$Left, [int]$Top, [int]$Right, [int]$Bottom) {
+        $counts = @{}
+        for ($y = $Top + 3; $y -lt [Math]::Min($Bottom - 3, $Top + 60); $y++) {
+            for ($x = $Left + 3; $x -lt [Math]::Min($Right - 3, $Left + 160); $x++) {
+                $level = [int]($Image.GetPixel($x, $y).GetBrightness() * 255)
+                $counts[$level] = 1 + $counts[$level]
+            }
+        }
+        $back = ($counts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
+        $far = ($counts.Keys | Sort-Object { [Math]::Abs($_ - $back) } -Descending | Select-Object -First 1)
+        return $back, $far
+    }
+    function Test-Colors([bool]$Dark, [string]$Name) {
+        Save-Shot "$Name.png"
+        $image = New-Object Drawing.Bitmap (Join-Path (Resolve-Path $Out) "$Name.png")
+        $main = $script:app.MainWindowHandle
+        $frame = New-Object Win+Rect
+        [Win]::GetWindowRect($main, [ref]$frame) | Out-Null
+        $list = [Win]::FindWindowEx($main, [IntPtr]::Zero, "SysListView32", $null)
+        $edit = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Edit", $null)
+        $parts = [ordered]@{
+            "tab" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "SysTabControl32", $null)
+            "nút lùi" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Button", "◀")
+            "nút Menu" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Button", "Menu ▾")
+            "thanh địa chỉ" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "ToolbarWindow32", $null)
+            "ô lọc" = [Win]::FindWindowEx($main, $edit, "Edit", $null)
+            "cột trái" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "SysTreeView32", $null)
+            "đầu cột" = [Win]::FindWindowEx($list, [IntPtr]::Zero, "SysHeader32", $null)
+            "danh sách" = $list
+            "dòng trạng thái" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "msctls_statusbar32", $null)
+        }
+        $bad = @()
+        foreach ($part in $parts.GetEnumerator()) {
+            $area = New-Object Win+Rect
+            [Win]::GetWindowRect($part.Value, [ref]$area) | Out-Null
+            $back, $far = Measure-Area $image ($area.Left - $frame.Left) ($area.Top - $frame.Top) ($area.Right - $frame.Left) ($area.Bottom - $frame.Top)
+            "ĐO | $Name, $($part.Key): nền $back, chữ $far" | Out-Host
+            if ($part.Key -eq "ô lọc") {
+                $edge = 0..3 | ForEach-Object { [int]($image.GetPixel($area.Left - $frame.Left + $_, $area.Top - $frame.Top + 10).GetBrightness() * 255) }
+                "ĐO | $Name, viền ô lọc: $edge" | Out-Host
+                # Ô đang gõ có viền trắng mảnh 1 điểm ảnh, như ô gõ tối của Windows.
+                if ($Dark -and ($edge[1] -gt 110 -or ($Name -notlike "*mat-con-tro" -and $edge[0] -gt 190))) { $bad += "viền ô lọc" }
+            }
+            # Nút lùi đang mờ vì chưa đi đâu.
+            $least = if ($part.Key -eq "nút lùi") { 30 } else { 60 }
+            if (($back -lt 110) -ne $Dark -or [Math]::Abs($far - $back) -lt $least) { $bad += $part.Key }
+        }
+        $image.Dispose()
+        if ($bad) { throw "Màu sai khi $($Name): $($bad -join ', ')" }
+        "ĐẠT | màu $Name" | Out-Host
+    }
+    Test-Colors $false "sang"
+    Set-Light 0
+    Test-Colors $true "toi"
+    # Dòng đang chọn cũng phải tối, cả khi con trỏ gõ ở nơi khác.
+    Press @($Ctrl, 65)
+    Test-Colors $true "toi-chon-het"
+    Press @($Ctrl, 70)
+    Test-Colors $true "toi-chon-het-mat-con-tro"
+    Press @($Escape)
+    Close
+    Open "C:\"
+    Wait-For "mở lại khi Windows đang tối" { (Status) -like "* mục*" }
+    Start-Sleep -Milliseconds 500
+    Test-Colors $true "toi-mo-lai"
+    # Menu mở thì app chờ, nên bấm bằng tin gửi đi, không chờ trả lời.
+    $button = [Win]::FindWindowEx($script:app.MainWindowHandle, [IntPtr]::Zero, "Button", "Menu ▾")
+    Click $button 10 10
+    Start-Sleep -Milliseconds 700
+    $menu = [Win]::FindWindow("#32768", $null)
+    $area = New-Object Win+Rect
+    [Win]::GetWindowRect($menu, [ref]$area) | Out-Null
+    $image = New-Object Drawing.Bitmap ([Math]::Max(1, $area.Right - $area.Left)), ([Math]::Max(1, $area.Bottom - $area.Top))
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    $graphics.CopyFromScreen($area.Left, $area.Top, 0, 0, $image.Size)
+    $image.Save((Join-Path (Resolve-Path $Out) "toi-menu.png"))
+    $back, $far = Measure-Area $image 0 0 $image.Width $image.Height
+    "ĐO | toi, menu $($image.Width)x$($image.Height): nền $back, chữ $far" | Out-Host
+    if ($back -ge 110) { throw "Menu vẫn sáng" }
+    foreach ($up in 0, 2) { [Win]::keybd_event($Escape, 0, $up, [IntPtr]::Zero) }
+    Start-Sleep -Milliseconds 300
+    Set-Light 1
+    Test-Colors $false "sang-tro-lai"
     Close
 
     # Đo tốc độ.

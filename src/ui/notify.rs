@@ -7,8 +7,9 @@ use windows::Win32::{
         Controls::{
             LVIF_STATE, LVM_CANCELEDITLABEL, LVM_GETEDITCONTROL, LVN_BEGINLABELEDITW,
             LVN_COLUMNCLICK, LVN_ENDLABELEDITW, LVN_GETDISPINFOW, LVN_ITEMCHANGED, LVN_ODFINDITEMW,
-            LVN_ODSTATECHANGED, NM_CLICK, NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR, NMLISTVIEW,
-            NMLVDISPINFOW, NMLVFINDITEMW, TCHITTESTINFO, TCM_GETCURSEL, TCM_HITTEST, TCN_SELCHANGE,
+            LVN_ODSTATECHANGED, NM_CLICK, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR,
+            NMLISTVIEW, NMLVDISPINFOW, NMLVFINDITEMW, TCHITTESTINFO, TCM_GETCURSEL, TCM_HITTEST,
+            TCN_SELCHANGE,
         },
         WindowsAndMessaging::{GetCursorPos, PostMessageW},
     },
@@ -20,7 +21,7 @@ use super::{
     controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, send},
     crumbs, dialogs, list,
     menus::{self, Command},
-    places, with,
+    places, theme, with,
 };
 use crate::{model::names, ops::Job};
 
@@ -179,6 +180,7 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
             }
             _ => return None,
         },
+        ID_CRUMBS if code == NM_CUSTOMDRAW => return theme::draw_crumbs(header, lparam),
         ID_CRUMBS if code == NM_CLICK => crumbs::clicked_blank(ui()?, header, lparam),
         ID_PLACES => match code {
             NM_CLICK | NM_RETURN => {
@@ -198,7 +200,7 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
             }
             _ => return None,
         },
-        _ => return None,
+        _ => return theme::draw_button(header, lparam),
     }
     Some(0)
 }

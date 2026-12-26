@@ -43,7 +43,7 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 
-use super::{CLASS_NAME, TITLE, crumbs, icons};
+use super::{CLASS_NAME, TITLE, crumbs, icons, theme};
 use crate::{model::entry::Sort, win::from_wide};
 
 pub const ID_TABS: usize = 1;
@@ -53,6 +53,7 @@ pub const ID_FILTER: usize = 6;
 pub const ID_BANNER: usize = 8;
 pub const ID_PLACES: usize = 9;
 pub const ID_LIST: usize = 10;
+pub const ID_STATUS: usize = 11;
 
 const YELLOW: COLORREF = COLORREF(0x00B8_F1FF);
 
@@ -244,7 +245,7 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
             edge,
             ID_LIST,
         )?,
-        status: make(STATUSCLASSNAMEW, w!(""), SBARS_SIZEGRIP, none, 11)?,
+        status: make(STATUSCLASSNAMEW, w!(""), SBARS_SIZEGRIP, none, ID_STATUS)?,
         // SAFETY: chổi sống tới khi app thoát.
         yellow: unsafe { CreateSolidBrush(YELLOW) },
         dpi: 96,
@@ -257,12 +258,7 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
         let _ = SetWindowTheme(ui.list, w!("Explorer"), None);
         let _ = SetWindowTheme(ui.places, w!("Explorer"), None);
     }
-    send(
-        ui.filter,
-        EM_SETCUEBANNER,
-        1,
-        w!("Lọc trong thư mục này").0 as isize,
-    );
+    send(ui.filter, EM_SETCUEBANNER, 1, theme::FILTER_HINT.0 as isize);
     let style = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
     send(
         ui.list,
@@ -306,6 +302,7 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
             &raw const column as isize,
         );
     }
+    theme::start(ui);
     Ok(ui)
 }
 
@@ -544,6 +541,9 @@ impl Ui {
     pub fn banner_color(&self, control: HWND, dc: WPARAM) -> Option<isize> {
         if control != self.banner {
             return None;
+        }
+        if theme::is_dark() {
+            return Some(theme::color(dc, theme::BANNER));
         }
         let dc = HDC(dc.0 as *mut _);
         // SAFETY: DC do WM_CTLCOLORSTATIC đưa.

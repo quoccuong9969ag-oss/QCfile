@@ -25,7 +25,7 @@ use windows::{
 use super::{
     WM_ADDRESS_LEFT, actions, clipboard,
     controls::{ID_ADDRESS, ID_BANNER, ID_FILTER, Ui, send},
-    crumbs, list, notify, places, with,
+    crumbs, list, notify, places, theme, with,
 };
 
 macro_rules! commands {
@@ -138,6 +138,9 @@ pub fn shortcut(ui: Ui, message: &MSG) -> bool {
 pub fn command_message(window: HWND, wparam: WPARAM) {
     let (id, code) = (wparam.0 & 0xFFFF, (wparam.0 >> 16) as u32);
     if id == ID_FILTER && code == EN_CHANGE {
+        if let Some(ui) = actions::ui() {
+            theme::hint_changed(ui);
+        }
         actions::filter_changed();
     } else if id == ID_ADDRESS && code == EN_KILLFOCUS {
         // Con trỏ gõ rời đi trong lúc `APP` có thể đang được mượn: để lượt tin sau xử lý.
