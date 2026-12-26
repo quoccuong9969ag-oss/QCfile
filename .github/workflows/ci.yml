@@ -99,6 +99,14 @@ jobs:
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           ./scripts/keo-tha.ps1
+      - name: Thay Explorer, gồm nút "Hiện trong thư mục" của app khác (chỉ trên máy ảo này)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ./scripts/thay-explorer.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -75,6 +75,15 @@ pub fn parent(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Cùng một nơi, không kể chữ hoa thường và dấu `\` cuối.
+pub fn is_same(one: &Path, other: &Path) -> bool {
+    let plain = |path: &Path| {
+        let text = path.to_string_lossy().to_lowercase();
+        text.trim_end_matches('\\').to_owned()
+    };
+    plain(one) == plain(other)
+}
+
 /// `C:\`
 pub fn is_drive(path: &Path) -> bool {
     path.to_str().is_some_and(|text| {
@@ -98,6 +107,13 @@ mod tests {
         assert_eq!(named(r"C:\"), None);
         assert_eq!(title(Path::new(BIN)), "Thùng rác");
         assert_eq!(title(Path::new("Kho")), "Kho");
+    }
+
+    #[test]
+    fn cung_noi() {
+        assert!(is_same(Path::new(r"C:\KHO\Ảnh\"), Path::new(r"c:\kho\ảnh")));
+        assert!(is_same(Path::new(r"D:\"), Path::new("d:")));
+        assert!(!is_same(Path::new(r"C:\Kho"), Path::new(r"C:\Kho 2")));
     }
 
     #[test]

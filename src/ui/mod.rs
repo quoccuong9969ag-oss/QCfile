@@ -19,6 +19,7 @@ mod look;
 mod menus;
 mod notify;
 mod open;
+mod opener;
 mod opening;
 mod places;
 mod preview;
@@ -35,16 +36,20 @@ mod worker;
 use std::{
     cell::{Cell, RefCell},
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::mpsc::Receiver,
+    thread,
+    time::Duration,
 };
 
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+            CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
+            RECT, WPARAM,
         },
         System::{
             DataExchange::COPYDATASTRUCT,
@@ -78,7 +83,7 @@ use crate::{
     list::{search::Part, watch::Watch},
     model::{entry::Entry, history::Tab, place, settings::Settings},
     ops::{Report, Target, own},
-    win::{from_wide, known_folder, volume},
+    win::{known_folder, volume},
 };
 use controls::Ui;
 use worker::{Mailbox, Worker};
@@ -200,38 +205,81 @@ fn with<T>(action: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with(|app| app.try_borrow_mut().ok()?.as_mut().map(action))
 }
 
-/// Một cửa sổ duy nhất: đã mở rồi thì đưa cửa sổ cũ lên và mở thêm tab ở đó.
-fn hand_over(path: Option<&Path>) -> bool {
+/// Nhờ cửa sổ đang chạy mở một thư mục (`kind` là 1, có thể không kèm gì) hoặc chọn sẵn vài mục trong
+/// cùng một thư mục (`kind` là 2). `false` là chưa có cửa sổ nào nhận.
+fn send_to_window<'a>(kind: usize, paths: impl Iterator<Item = &'a Path>) -> bool {
     // Bài thử dùng dữ liệu riêng thì mở cửa sổ riêng.
     if env::var_os("QCFILE_DU_LIEU").is_some() {
         return false;
     }
-    // SAFETY: mutex giữ tới khi app thoát; mọi con trỏ sống tới hết câu lệnh.
+    // Đường dẫn không bao giờ chứa ký tự 0.
+    let wide: Vec<Vec<u16>> = paths
+        .map(|path| path.as_os_str().encode_wide().collect())
+        .collect();
+    let text = wide.join(&0);
+    // SAFETY: mọi con trỏ sống tới hết câu lệnh.
     unsafe {
-        let made = CreateMutexW(None, false, w!("Local\\QCfile-mot-cua-so"));
-        if made.is_err() || GetLastError() != ERROR_ALREADY_EXISTS {
-            return false;
-        }
         let Ok(window) = FindWindowW(CLASS_NAME, None) else {
             return false;
         };
         let mut process = 0;
         GetWindowThreadProcessId(window, Some(&mut process));
         let _ = AllowSetForegroundWindow(process);
-        let text = HSTRING::from(path.map_or(Path::new(""), |path| path).as_os_str());
         let data = COPYDATASTRUCT {
-            dwData: 1,
+            dwData: kind,
             cbData: (text.len() * 2) as u32,
             lpData: text.as_ptr() as *mut _,
         };
+        // Cửa sổ vừa đóng mất trong lúc gửi thì trả về 0.
         SendMessageW(
             window,
             WM_COPYDATA,
             None,
             Some(LPARAM(&raw const data as isize)),
-        );
+        )
+        .0 != 0
     }
-    true
+}
+
+/// Một cửa sổ duy nhất: đã mở rồi thì đưa cửa sổ cũ lên và mở thêm tab ở đó.
+fn hand_over(path: Option<&Path>) -> bool {
+    if env::var_os("QCFILE_DU_LIEU").is_some() {
+        return false;
+    }
+    // Có tiến trình khác mà chưa thấy cửa sổ: nó đang mở lên, hoặc đang thoát. Chờ biết là trường
+    // hợp nào, để không có hai cửa sổ và không mất lần bấm này.
+    for _ in 0..60 {
+        // SAFETY: mutex của lần giữ được thì giữ tới khi app thoát; lần khác đóng lại ngay.
+        unsafe {
+            let made = CreateMutexW(None, false, w!("Local\\QCfile-mot-cua-so"));
+            let is_first = GetLastError() != ERROR_ALREADY_EXISTS;
+            let Ok(mutex) = made else {
+                return false;
+            };
+            if is_first {
+                return false;
+            }
+            if send_to_window(1, path.into_iter()) {
+                return true;
+            }
+            let _ = CloseHandle(mutex);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Thư mục hoặc nơi như This PC ghi trên dòng lệnh.
+fn asked_path(text: &OsStr) -> Option<PathBuf> {
+    // `"C:\"` trên dòng lệnh thành `C:"`: dấu \ cuối bị hiểu là để giữ dấu ngoặc kép.
+    let path = match text.to_str().and_then(|text| text.strip_suffix('"')) {
+        Some(text) => PathBuf::from(format!("{text}\\")),
+        None => PathBuf::from(text),
+    };
+    match place::named(&path.to_string_lossy()) {
+        Some(place) => Some(place),
+        None => path.is_dir().then_some(path),
+    }
 }
 
 /// Mở cửa sổ chính và chạy tới khi người dùng đóng.
@@ -244,19 +292,13 @@ pub fn run() -> Result<()> {
         let _ = shell_host::run();
         shell_host::leave();
     }
-    let asked = env::args_os()
+    if env::args_os()
         .nth(1)
-        // `"C:\"` trên dòng lệnh thành `C:"`: dấu \ cuối bị hiểu là để giữ dấu ngoặc kép.
-        .map(
-            |path| match path.to_str().and_then(|text| text.strip_suffix('"')) {
-                Some(text) => PathBuf::from(format!("{text}\\")),
-                None => PathBuf::from(path),
-            },
-        )
-        .and_then(|path| match place::named(&path.to_string_lossy()) {
-            Some(place) => Some(place),
-            None => path.is_dir().then_some(path),
-        });
+        .is_some_and(|text| text == opener::SWITCH)
+    {
+        return opener::run();
+    }
+    let asked = env::args_os().nth(1).and_then(|text| asked_path(&text));
     if hand_over(asked.as_deref()) {
         return Ok(());
     }
@@ -636,7 +678,11 @@ extern "system" fn window_proc(
             }
             WM_COPYDATA => {
                 let data = &*(lparam.0 as *const COPYDATASTRUCT);
-                if data.dwData == 1 {
+                if matches!(data.dwData, 1 | 2) {
+                    // Đang mở lên hoặc đang bận: trả 0 để bên gửi thử lại, không làm mất yêu cầu.
+                    if with(|_| ()).is_none() {
+                        return LRESULT(0);
+                    }
                     let text = if data.cbData == 0 || data.lpData.is_null() {
                         &[][..]
                     } else {
@@ -645,7 +691,10 @@ extern "system" fn window_proc(
                             data.cbData as usize / 2,
                         )
                     };
-                    let path = PathBuf::from(from_wide(text));
+                    let paths: Vec<PathBuf> = text
+                        .split(|letter| *letter == 0)
+                        .map(|path| PathBuf::from(OsString::from_wide(path)))
+                        .collect();
                     // Đang ẩn để làm nốt việc rồi thoát: hiện lại, không thoát nữa.
                     if with(|app| std::mem::take(&mut app.closing)) == Some(true) {
                         let _ = ShowWindow(window, SW_SHOWNORMAL);
@@ -653,8 +702,13 @@ extern "system" fn window_proc(
                         let _ = ShowWindow(window, SW_RESTORE);
                     }
                     let _ = SetForegroundWindow(window);
-                    if path.is_absolute() || place::is_virtual(&path) {
-                        with(|app| app.new_tab(path));
+                    if data.dwData == 2 {
+                        with(|app| app.show_items(&paths));
+                    } else if let Some(path) = paths
+                        .into_iter()
+                        .find(|path| path.is_absolute() || place::is_virtual(path))
+                    {
+                        with(|app| app.show_folder(path));
                     }
                     return LRESULT(1);
                 }
