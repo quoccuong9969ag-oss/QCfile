@@ -9,6 +9,20 @@ public static class Win {
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr w, StringBuilder text, int size);
+    // Mọi cửa sổ của một tiến trình, để biết nó còn chờ gì.
+    public static string WindowsOf(uint process) {
+        var all = new StringBuilder(); IntPtr w = IntPtr.Zero;
+        while ((w = FindWindowEx(IntPtr.Zero, w, null, null)) != IntPtr.Zero) {
+            uint owner; uint thread = GetWindowThreadProcessId(w, out owner);
+            if (owner != process) continue;
+            var name = new StringBuilder(200); GetClassNameW(w, name, 200);
+            var title = new StringBuilder(200); GetWindowTextW(w, title, 200);
+            all.Append(" [" + name + " '" + title + "' luồng " + thread + (IsWindowVisible(w) ? " HIỆN]" : "]"));
+        }
+        return all.ToString();
+    }
     [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint index, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int index);
@@ -376,6 +390,13 @@ try {
     Move-To $sub $at
     Tap @($Enter)
     Wait-For "New tạo file mới" { @(Get-ChildItem $empty -Filter *.txt).Count -eq 1 }
+    foreach ($time in 1..5) {
+        Start-Sleep -Seconds 2
+        foreach ($other in Get-Process qcfile | Where-Object Id -ne $script:app.Id) {
+            $waits = ($other.Threads | ForEach-Object { "$($_.Id):$($_.ThreadState)/$($_.WaitReason)" }) -join " "
+            "ĐO | tiến trình menu $($other.Id): $waits$([Win]::WindowsOf($other.Id))" | Out-Host
+        }
+    }
     Wait-For "tiến trình menu New tự thoát" { Only-Main } 50
     Close
 
