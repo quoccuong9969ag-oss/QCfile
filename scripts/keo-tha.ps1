@@ -210,7 +210,8 @@ try {
     # File Explorer thật, cả hai chiều.
     $window = Join-Path $root "cua-so-explorer"
     New-Item $window -ItemType Directory | Out-Null
-    "tu explorer" | Set-Content (Join-Path $window "e1.txt")
+    # Explorer chỉ cho kéo khi nhấn trúng icon hoặc chữ, nên tên phải đủ dài.
+    "tu explorer" | Set-Content (Join-Path $window "e1-ten-du-dai-de-nhan-chuot-vao.txt")
     Start-Process explorer.exe $window
     Wait-For "mở File Explorer" { $script:explorer = [Kt]::FindWindow("CabinetWClass", [NullString]::Value); $script:explorer -ne [IntPtr]::Zero } 40
     Start-Sleep -Seconds 2
@@ -231,9 +232,9 @@ try {
     $file = New-Object Kt+Point -Property @{ X = [int]($area.Left + 40); Y = [int]($area.Top + $area.Height / 2) }
     [Kt]::SetForegroundWindow($script:explorer) | Out-Null
     Drag $file (Blank) -Picture "keo-tu-explorer.png"
-    Wait-For "kéo từ Explorer vào QCfile" { (Has (Join-Path $second "e1.txt") "tu explorer") -and -not (Test-Path (Join-Path $window "e1.txt")) }
+    Wait-For "kéo từ Explorer vào QCfile" { (Has (Join-Path $second "e1-ten-du-dai-de-nhan-chuot-vao.txt") "tu explorer") -and -not (Test-Path (Join-Path $window "e1-ten-du-dai-de-nhan-chuot-vao.txt")) }
     Undo
-    Wait-For "Ctrl+Z trả file về Explorer" { Has (Join-Path $window "e1.txt") "tu explorer" }
+    Wait-For "Ctrl+Z trả file về Explorer" { Has (Join-Path $window "e1-ten-du-dai-de-nhan-chuot-vao.txt") "tu explorer" }
 
     $script:app.CloseMainWindow() | Out-Null
     if (-not $script:app.WaitForExit(8000)) { throw "Đóng cửa sổ mà app không thoát" }
