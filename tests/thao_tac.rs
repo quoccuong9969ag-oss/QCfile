@@ -16,7 +16,7 @@ use std::{
 use chung::{Answers, Lab, disk, engine, read, target};
 use qcfile::{
     list::{self, watch::Watch},
-    model::entry::{Sort, arrange},
+    model::view::{View, arrange},
     ops::{Choice, Job, Report, own},
     win::verbatim,
 };
@@ -606,10 +606,21 @@ fn zip_dung_giua_chung_va_dau_tai_ve() {
 
 // ---------- Đọc thư mục ----------
 
+fn words(query: &str) -> View {
+    View {
+        filter: query.to_owned(),
+        ..View::default()
+    }
+}
+
 fn search(folder: &Path, query: &str, show_hidden: bool) -> (Vec<String>, u64) {
     let (mut names, mut seen, mut is_done) = (Vec::new(), 0, false);
     let stop = AtomicBool::new(false);
-    list::search::search(folder, query, show_hidden, &stop, &mut |part| {
+    let view = View {
+        show_hidden,
+        ..words(query)
+    };
+    list::search::search(folder, &view, &stop, &mut |part| {
         assert!(!is_done);
         names.extend(
             part.entries
@@ -657,7 +668,7 @@ fn tim_trong_moi_thu_muc_con() {
     assert!(lab.at(&folders[0]).is_dir());
 
     let stop = AtomicBool::new(true);
-    list::search::search(&lab.0, "hoa", false, &stop, &mut |_| panic!("đã dừng"));
+    list::search::search(&lab.0, &words("hoa"), &stop, &mut |_| panic!("đã dừng"));
 
     let start = Instant::now();
     let (_, seen) = search(
@@ -692,10 +703,10 @@ fn doc_20000_file() {
     let entries = list::read(&lab.0).unwrap();
     let read_time = time.elapsed();
     let time = Instant::now();
-    let rows = arrange(&entries, "", false, Sort::default());
+    let rows = arrange(&entries, &View::default()).0;
     let sort_time = time.elapsed();
     let time = Instant::now();
-    let found = arrange(&entries, "hoa don 1999", false, Sort::default());
+    let found = arrange(&entries, &words("hoa don 1999")).0;
     let filter_time = time.elapsed();
     println!("ĐO | 20.000 file: đọc {read_time:?}, sắp xếp {sort_time:?}, lọc {filter_time:?}");
     assert_eq!(rows.len(), 20_000);

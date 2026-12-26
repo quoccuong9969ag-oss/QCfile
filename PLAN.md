@@ -108,7 +108,7 @@ Kéo thả · hình thu nhỏ và xem dạng biểu tượng · menu chuột ph�
 | Bỏ | Vì sao |
 |---|---|
 | Thay Explorer, vẽ màn hình nền, hình nền | Lỗi là mất màn hình nền. Ở WinRust riêng nhóm này khoảng 3.800 dòng |
-| Tìm file cả máy, tìm chữ trong file | QCsearch đã làm |
+| Tìm file cả máy | QCsearch đã làm |
 | Xem thư mục nào chiếm chỗ, tìm file trùng, file lớn, file cũ, dọn rác | QCuninstall đã làm |
 | Xem và sửa ảnh | QCphoto đã làm. Bấm đúp ảnh thì mở app mặc định |
 | Gửi file sang máy khác | Dự án QCtransfer |
@@ -488,6 +488,11 @@ Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows S
 
 ## B16. Khác với kế hoạch và phần chưa làm
 
+- 1.5 thêm bảy tính năng theo yêu cầu của chủ dự án: lưới và hình thu nhỏ, khung xem trước, cây thư mục, This PC và Thùng rác, đổi tên hàng loạt, thêm cột và nhóm, tìm theo nội dung, ngày, cỡ.
+  - This PC và Thùng rác là đường dẫn giả `::may-tinh`, `::thung-rac` (`src/model/place.rs`). Lệnh sửa file bị chặn ở hai nơi này; Thùng rác chỉ có khôi phục, xóa hẳn, dọn sạch, đều qua `src/ops/bin.rs` và có nhật ký. Chế độ thử chặn xóa hẳn và dọn sạch.
+  - Khôi phục không bao giờ ghi đè. Đổi tên hàng loạt (`src/ops/many.rs`) chỉ dùng tên tạm khi các mục đổi tên vòng quanh cho nhau.
+  - Bộ xem trước của phần mềm khác luôn chạy ở tiến trình khác, nhận file qua bộ nhớ nên không khóa file; bộ nào đòi mở file thì QCfile bảo nó nhả ra trước khi sửa file. File có dấu "tải từ mạng" không đưa cho bộ xem trước. File còn trên đám mây thì không mở.
+  - Tác giả, kích thước ảnh, độ dài phải mở từng file, nên chỉ đọc khi bật các cột đó.
 - 1.4 thêm kéo thả (`src/ui/drag.rs`, `src/ui/drop.rs`, luật chọn chép hay chuyển ở `src/model/drag.rs`). Cả cửa sổ là một nơi nhận. Nhận file từ app khác thì QCfile tự chuyển và luôn trả lời "không" cho việc chuyển, vì trả lời "chuyển" thì app kia tự xóa bản gốc. App không hỗ trợ báo lại sau thì QCfile chép xong mới trả lời, vì có app xóa file tạm ngay khi thả. Kéo ra ngoài thì app nhận tự làm; QCfile không bao giờ xóa bản gốc thay nó.
 - 1.3 thêm menu chuột phải của Windows, theo yêu cầu của chủ dự án. Menu chạy ở tiến trình riêng (`src/ui/shell_host.rs`), mỗi lần bấm một tiến trình; quá 5 giây chưa hiện hoặc sập thì dùng menu gọn. Các mục mở, cắt, chép, dán, xóa, đổi tên của Windows bị bỏ và thay bằng lệnh của QCfile. Quy tắc B5.1 số 1 chỉ áp dụng cho QCfile: mục khác do Windows hay phần mềm khác tự làm, không có nhật ký và hoàn tác.
 - 1.2 thêm tìm trong thư mục con và cỡ icon, theo yêu cầu của chủ dự án. Kết quả tìm là dòng có tên kèm đường đi từ thư mục đang xem; thao tác vẫn chốt theo đường dẫn đầy đủ. Chọn cả thư mục lẫn mục bên trong nó thì chỉ tính thư mục. Hai mục cùng tên ở hai chỗ thì không nén chung. Tìm lại sau mỗi thao tác của app và khi bấm F5; app khác đổi file ở thư mục con thì kết quả không tự cập nhật.

@@ -93,7 +93,7 @@ pub fn shortcut(ui: Ui, message: &MSG) -> bool {
     let in_input = focus == ui.address || focus == ui.filter;
     // SAFETY: chỉ hỏi cửa sổ cha.
     let parent = unsafe { GetParent(focus) }.unwrap_or_default();
-    if focus != ui.window && parent != ui.window {
+    if focus != ui.window && parent != ui.window && parent != ui.preview {
         return false; // Ô đổi tên tại chỗ nằm trong danh sách, hoặc cửa sổ khác.
     }
     let key = VIRTUAL_KEY(message.wParam.0 as u16);
