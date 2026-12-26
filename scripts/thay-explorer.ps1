@@ -63,10 +63,12 @@ function Verb([string]$Name) { (New-Object -ComObject Shell.Application).NameSpa
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 5 }
 # Cửa sổ còn lại của bài thử kéo thả.
 Stop-Explorers
-function Keys { (reg query HKCU\Software\Classes /s /f qcfile 2>$null | Select-String "qcfile.exe").Count }
+# Chỉ đếm lệnh mở; Windows còn tự nhớ tên của mọi app đã chạy ở MuiCache.
+function Keys { @(reg query HKCU\Software\Classes /s /ve /f qcfile.exe 2>$null | Select-String "qcfile.exe").Count }
 $before = Keys
 & (Join-Path $home1 "Thay Explorer.cmd") /im
 if ($LASTEXITCODE) { throw "Thay Explorer.cmd lỗi" }
+if ((Keys) -ne $before + 5) { throw "Đếm được $(Keys) lệnh, trước đó $before" }
 try {
     Check "Hiện trong thư mục khi QCfile chưa mở" { "   mã $([Te]::Reveal($one, @((Join-Path $one 'Ảnh số 3.bin'))))" | Out-Host } { (Title) -like "Thư mục Một*" -and (Status) -like "5 mục, đang chọn 1 (3*" -and (Explorers) -eq 0 }
     Check "Hiện trong thư mục khác, chọn hai file" { [Te]::Reveal($two, @((Join-Path $two "b1.bin"), (Join-Path $two "b4.bin"))) | Out-Null } { (Title) -like "hai, có dấu phẩy*" -and (Status) -like "5 mục, đang chọn 2 (50*" -and (Explorers) -eq 0 }
