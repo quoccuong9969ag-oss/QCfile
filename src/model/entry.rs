@@ -42,6 +42,11 @@ impl Entry {
     pub fn is_hidden(&self) -> bool {
         self.attributes & HIDDEN != 0
     }
+    /// Vừa ẩn vừa thuộc hệ thống (`pagefile.sys`, `$Recycle.Bin`): Explorer không hiện các mục này kể
+    /// cả khi bật hiện file ẩn, và xóa nhầm thì nguy hiểm.
+    pub fn is_protected(&self) -> bool {
+        self.attributes & (HIDDEN | SYSTEM) == HIDDEN | SYSTEM
+    }
     /// Nội dung còn trên đám mây: mở ra là Windows tải về.
     pub fn is_cloud(&self) -> bool {
         self.attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
@@ -103,7 +108,9 @@ pub fn arrange(entries: &[Entry], filter: &str, show_hidden: bool, sort: Sort) -
     let mut rows: Vec<u32> = (0..entries.len() as u32)
         .filter(|row| {
             let entry = &entries[*row as usize];
-            (show_hidden || !entry.is_hidden()) && matches(&entry.key, &query)
+            !entry.is_protected()
+                && (show_hidden || !entry.is_hidden())
+                && matches(&entry.key, &query)
         })
         .collect();
     let by_name = |a: &Entry, b: &Entry| natural(&a.key, &b.key).then_with(|| a.name.cmp(&b.name));
@@ -149,16 +156,23 @@ mod tests {
             entry("b2.txt", 0, 9),
             entry("Ảnh", DIRECTORY, 0),
             entry("an.sys", HIDDEN, 0),
+            entry("pagefile.sys", HIDDEN | SYSTEM, 0),
+            entry("he-thong-khong-an", SYSTEM, 0),
         ];
         let name = Sort::default();
-        assert_eq!(shown(&list, "", false, name), ["Ảnh", "b2.txt", "b10.txt"]);
+        let normal = ["Ảnh", "b2.txt", "b10.txt", "he-thong-khong-an"];
+        assert_eq!(shown(&list, "", false, name), normal);
         assert_eq!(shown(&list, "anh", false, name), ["Ảnh"]);
-        assert_eq!(shown(&list, "", true, name).len(), 4);
+        let all = ["Ảnh", "an.sys", "b2.txt", "b10.txt", "he-thong-khong-an"];
+        assert_eq!(shown(&list, "", true, name), all);
         let size = Sort {
             column: Column::Size,
             descending: true,
         };
-        assert_eq!(shown(&list, "", false, size), ["Ảnh", "b2.txt", "b10.txt"]);
+        assert_eq!(
+            shown(&list, "", false, size)[..3],
+            ["Ảnh", "b2.txt", "b10.txt"]
+        );
     }
 
     #[test]

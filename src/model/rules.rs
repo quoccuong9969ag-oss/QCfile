@@ -36,13 +36,14 @@ pub struct Rules {
     pub sandbox: Option<String>,
 }
 
-pub const SYSTEM_NAMES: [&str; 6] = [
+pub const SYSTEM_NAMES: [&str; 7] = [
     "system volume information",
     "$recycle.bin",
     "recovery",
     "pagefile.sys",
     "swapfile.sys",
     "hiberfil.sys",
+    "dumpstack.log.tmp",
 ];
 
 impl Rules {

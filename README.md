@@ -14,6 +14,8 @@ Nâng từ bản 0.8.0: chế độ thử giữ nguyên như bạn đang đặt,
 
 App được kiểm tra tự động trên máy ảo Windows của GitHub. Chưa kiểm tra trên Windows 10, USB thật, ổ mạng thật, OneDrive, máy yếu và nhiều màn hình có mức phóng to khác nhau. Dữ liệu quan trọng nên có bản sao lưu.
 
+Giao diện sáng hay tối theo cài đặt của Windows.
+
 ## Phím tắt
 
 | Phím | Việc |
@@ -27,7 +29,7 @@ App được kiểm tra tự động trên máy ảo Windows của GitHub. Chưa
 | Delete | Vào Thùng rác |
 | Shift+Delete | Xóa hẳn, có hỏi lại |
 | Ctrl+Z, Ctrl+Y | Hoàn tác, làm lại |
-| Ctrl+H, F5, Esc | Hiện file ẩn, đọc lại, dừng việc đang chạy |
+| Ctrl+H, F5, Esc | Hiện file ẩn (trừ file hệ thống mà Explorer cũng ẩn), đọc lại, dừng việc đang chạy |
 
 Cài đặt và nhật ký nằm trong `%LOCALAPPDATA%\QCfile`. App không kết nối mạng.
 

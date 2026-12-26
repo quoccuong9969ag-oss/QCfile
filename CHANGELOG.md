@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 1.1.0
+
+- Giao diện sáng hoặc tối theo cài đặt của Windows, đổi ngay khi Windows đổi. Hộp hỏi của app vẫn nền sáng.
+- Khi bật hiện file ẩn, không hiện file và thư mục hệ thống mà Explorer ẩn (`pagefile.sys`, `$Recycle.Bin`, `System Volume Information`...), để khỏi xóa nhầm. File ẩn bình thường vẫn hiện.
+
 ## 1.0.0
 
 - **Chế độ thử tắt sẵn** khi cài mới: app sửa được file ở mọi nơi, trừ thư mục của Windows và Program Files. Đang dùng 0.8.0 thì giữ nguyên như bạn đang đặt.
