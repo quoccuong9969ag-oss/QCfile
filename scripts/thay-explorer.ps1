@@ -19,11 +19,12 @@ public static class Te {
     [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr[] items, uint flags);
     public static string Text(IntPtr w) { var b = new StringBuilder(4000); GetText(w, 13, (IntPtr)4000, b); return b.ToString(); }
     static IntPtr Id(string path) { IntPtr id; uint got; SHParseDisplayName(path, IntPtr.Zero, out id, 0, out got); return id; }
-    public static int Reveal(string folder, string[] files) {
+    // `full`: đưa mã đầy đủ thay vì mã con, như Chrome và Edge.
+    public static int Reveal(string folder, string[] files, bool full = false) {
         int code = 0;
         var t = new System.Threading.Thread(() => {
             CoInitializeEx(IntPtr.Zero, 2);
-            var ids = new List<IntPtr>(); foreach (var f in files) ids.Add(ILFindLastID(Id(f)));
+            var ids = new List<IntPtr>(); foreach (var f in files) ids.Add(full ? Id(f) : ILFindLastID(Id(f)));
             code = SHOpenFolderAndSelectItems(Id(folder), (uint)ids.Count, ids.ToArray(), 0);
         });
         t.SetApartmentState(System.Threading.ApartmentState.STA); t.Start(); t.Join(); return code;
@@ -75,6 +76,9 @@ try {
     $tabs = Tabs
     Check "Hiện lại thư mục đã mở thì dùng lại tab" { [Te]::Reveal($one, @((Join-Path $one "Ảnh số 5.bin"))) | Out-Null } { (Title) -like "Thư mục Một*" -and (Status) -like "5 mục, đang chọn 1 (5*" -and (Tabs) -eq $tabs -and (Explorers) -eq 0 }
     Check "Bấm liền file khác trong cùng thư mục" { [Te]::Reveal($one, @((Join-Path $one "Ảnh số 2.bin"))) | Out-Null } { (Status) -like "5 mục, đang chọn 1 (2*" -and (Tabs) -eq $tabs -and (Explorers) -eq 0 }
+    Check "Hiện trong thư mục theo cách của Chrome, Edge" { [Te]::Reveal($two, @((Join-Path $two "b2.bin")), $true) | Out-Null } { (Title) -like "hai, có dấu phẩy*" -and (Status) -like "5 mục, đang chọn 1 (20*" -and (Explorers) -eq 0 }
+    Stop-App
+    Check "Theo cách của Chrome, Edge khi QCfile chưa mở" { [Te]::Reveal($one, @((Join-Path $one "Ảnh số 4.bin")), $true) | Out-Null } { (Title) -like "Thư mục Một*" -and (Status) -like "5 mục, đang chọn 1 (4*" -and (Explorers) -eq 0 }
     Check "Mở This PC như bấm đúp trên màn hình nền" { Verb "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" } { (Title) -like "This PC*" -and (Explorers) -eq 0 }
     Check "Mở Thùng rác như bấm đúp trên màn hình nền" { Verb "::{645FF040-5081-101B-9F08-00AA002F954E}" } { (Title) -like "Thùng rác*" -and (Explorers) -eq 0 }
     Check "Lệnh start mở This PC" { Start-Process "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" } { (Title) -like "This PC*" -and (Explorers) -eq 0 }
