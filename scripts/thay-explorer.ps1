@@ -61,7 +61,8 @@ function Verb([string]$Name) { (New-Object -ComObject Shell.Application).NameSpa
 
 # explorer.exe phải đang chạy như trên máy thật.
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 5 }
-$classes = "HKCU:\Software\Classes"
+# Cửa sổ còn lại của bài thử kéo thả.
+Stop-Explorers
 function Keys { (reg query HKCU\Software\Classes /s /f qcfile 2>$null | Select-String "qcfile.exe").Count }
 $before = Keys
 & (Join-Path $home1 "Thay Explorer.cmd") /im
