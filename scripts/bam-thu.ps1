@@ -256,7 +256,7 @@ try {
         $edit = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Edit", $null)
         $parts = [ordered]@{
             "tab" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "SysTabControl32", $null)
-            "nút lùi" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Button", $null)
+            "nút lùi" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Button", "◀")
             "nút Menu" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "Button", "Menu ▾")
             "thanh địa chỉ" = [Win]::FindWindowEx($main, [IntPtr]::Zero, "ToolbarWindow32", $null)
             "ô lọc" = [Win]::FindWindowEx($main, $edit, "Edit", $null)
@@ -271,7 +271,9 @@ try {
             [Win]::GetWindowRect($part.Value, [ref]$area) | Out-Null
             $back, $far = Measure-Area $image ($area.Left - $frame.Left) ($area.Top - $frame.Top) ($area.Right - $frame.Left) ($area.Bottom - $frame.Top)
             "ĐO | $Name, $($part.Key): nền $back, chữ $far" | Out-Host
-            if (($back -lt 110) -ne $Dark -or [Math]::Abs($far - $back) -lt 60) { $bad += $part.Key }
+            # Nút lùi đang mờ vì chưa đi đâu.
+            $least = if ($part.Key -eq "nút lùi") { 30 } else { 60 }
+            if (($back -lt 110) -ne $Dark -or [Math]::Abs($far - $back) -lt $least) { $bad += $part.Key }
         }
         $image.Dispose()
         if ($bad) { throw "Màu sai khi $($Name): $($bad -join ', ')" }
