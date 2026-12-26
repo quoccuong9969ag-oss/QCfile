@@ -488,6 +488,7 @@ Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows S
 
 ## B16. Khác với kế hoạch và phần chưa làm
 
+- 1.6 thay phần quản lý file của Explorer theo yêu cầu của chủ dự án, chỉ bằng khóa trong `HKCU\Software\Classes` do `cai-dat/Thay Explorer.cmd` ghi. Không đụng lớp `Folder`, để Control Panel, file ZIP và thư viện vẫn ra Explorer. Windows gọi `qcfile.exe --mo`; tiến trình đó (`src/ui/opener.rs`) ghi tên vào `IShellWindows` trong 5 giây để nhận file cần chọn từ `SHOpenFolderAndSelectItems`. `explorer.exe /select,` không đi qua registry nên không chuyển được, trừ khi chặn cả `explorer.exe`, việc đó có thể làm mất taskbar.
 - 1.5 thêm bảy tính năng theo yêu cầu của chủ dự án: lưới và hình thu nhỏ, khung xem trước, cây thư mục, This PC và Thùng rác, đổi tên hàng loạt, thêm cột và nhóm, tìm theo nội dung, ngày, cỡ.
   - This PC và Thùng rác là đường dẫn giả `::may-tinh`, `::thung-rac` (`src/model/place.rs`). Lệnh sửa file bị chặn ở hai nơi này; Thùng rác chỉ có khôi phục, xóa hẳn, dọn sạch, đều qua `src/ops/bin.rs` và có nhật ký. Chế độ thử chặn xóa hẳn và dọn sạch.
   - Khôi phục không bao giờ ghi đè. Đổi tên hàng loạt (`src/ops/many.rs`) chỉ dùng tên tạm khi các mục đổi tên vòng quanh cho nhau.

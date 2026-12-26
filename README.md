@@ -10,6 +10,10 @@ App quản lý file nhẹ cho Windows 10, chạy cạnh File Explorer. Ưu tiên
 
 Nâng từ bản 0.8.0: chế độ thử giữ nguyên như bạn đang đặt, tắt ở **Menu > Chế độ thử**.
 
+## Dùng thay File Explorer
+
+Đặt hai file trong thư mục [cai-dat](cai-dat) cạnh `qcfile.exe`, rồi mở `Thay Explorer.cmd`. Từ đó Win+E, thư mục, ổ đĩa, This PC, Thùng rác và nút "Hiện trong thư mục" của app khác mở bằng QCfile. Mở `Tra ve Explorer.cmd` để trả về như cũ. App nào tự gọi thẳng `explorer.exe` thì vẫn ra Explorer. Taskbar, menu Start và màn hình nền vẫn là của Explorer.
+
 ## Chưa thử
 
 App được kiểm tra tự động trên máy ảo Windows của GitHub. Chưa kiểm tra trên Windows 10, USB thật, ổ mạng thật, OneDrive, máy yếu và nhiều màn hình có mức phóng to khác nhau. Dữ liệu quan trọng nên có bản sao lưu.

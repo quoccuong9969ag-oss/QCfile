@@ -1,5 +1,16 @@
 # Nhật ký thay đổi
 
+## 1.6.0
+
+- QCfile thay được phần quản lý file của Explorer. Tải thư mục `cai-dat`, đặt hai file trong đó cạnh `qcfile.exe` rồi mở `Thay Explorer.cmd`:
+  - Win+E, thư mục, ổ đĩa, This PC và Thùng rác trên màn hình nền mở bằng QCfile;
+  - nút "Hiện trong thư mục" ở trình duyệt và app khác mở QCfile, chọn sẵn đúng file.
+- `Tra ve Explorer.cmd` trả mọi thứ về như cũ. Taskbar, menu Start và màn hình nền vẫn do Explorer chạy.
+- App khác mở một thư mục đã có tab thì QCfile chuyển sang tab đó, không mở thêm.
+- Bấm mở đúng lúc QCfile đang thoát hoặc đang mở lên thì không bị mất lần bấm.
+
+Chưa chuyển được: app nào tự gọi thẳng `explorer.exe` thì vẫn ra Explorer.
+
 ## 1.5.0
 
 - Kiểu xem lưới có hình thu nhỏ của ảnh, video và tài liệu, hai cỡ: Menu > Kiểu xem, hoặc Ctrl + lăn chuột.

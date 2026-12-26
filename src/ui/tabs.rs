@@ -64,6 +64,38 @@ impl App {
         self.arrived();
     }
 
+    /// App khác nhờ mở: tab nào đang ở đó thì dùng lại, không mở thêm.
+    pub fn show_folder(&mut self, path: PathBuf) {
+        let known = |tab: &Tab| place::is_same(tab.path(), &path);
+        if known(self.tab()) {
+            self.refresh();
+        } else if let Some(index) = self.tabs.iter().position(known) {
+            self.switch_tab(index);
+        } else {
+            self.new_tab(path);
+        }
+    }
+
+    /// Mở thư mục chứa các mục này và chọn sẵn chúng.
+    pub fn show_items(&mut self, items: &[PathBuf]) {
+        let Some(folder) = items.first().and_then(|item| item.parent()) else {
+            return;
+        };
+        self.select_next = items
+            .iter()
+            .filter_map(|item| Some(item.file_name()?.to_owned()))
+            .collect();
+        let folder = folder.to_owned();
+        // Đang lọc hay tìm thì mục cần chọn có thể bị che.
+        for tab in &mut self.tabs {
+            if place::is_same(tab.path(), &folder) {
+                tab.clear_filter();
+            }
+        }
+        self.show_folder(folder);
+        self.ui.focus_list();
+    }
+
     pub fn switch_tab(&mut self, index: usize) {
         if index < self.tabs.len() && index != self.active {
             self.active = index;
