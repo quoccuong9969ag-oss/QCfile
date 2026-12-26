@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 1.2.1
+
+- Sửa lỗi mở app khi cửa sổ đang phóng to: nội dung chỉ nằm ở góc trên bên trái, phần còn lại trống.
+- Sửa thanh địa chỉ ở giao diện tối dùng sai phông chữ và dấu `›` hiện thành vạch.
+
 ## 1.2.0
 
 - Ô tìm (Ctrl+F) tìm theo tên trong mọi thư mục con, ở mọi cấp, không cần gõ dấu; gõ từ 2 chữ trở lên. Cột "Nằm trong" cho biết file ở thư mục nào. Chuột phải có "Mở thư mục chứa mục này".

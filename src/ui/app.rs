@@ -8,6 +8,7 @@ use std::{
 
 use windows::Win32::{
     Foundation::HANDLE,
+    Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow},
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
@@ -60,6 +61,19 @@ impl App {
                 SW_SHOWNORMAL
             };
             let _ = ShowWindow(window, how);
+            // Đang mượn `APP` nên WM_SIZE và WM_DPICHANGED vừa tới bị bỏ qua: tự xếp lại ở đây.
+            let shown_dpi = GetDpiForWindow(window) as i32;
+            if shown_dpi != dpi {
+                self.ui.change_dpi(shown_dpi);
+            }
+            self.ui.layout();
+            // Các phần vừa bị dời chỗ: vẽ lại cả viền.
+            let _ = RedrawWindow(
+                Some(window),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+            );
         }
         self.load();
         self.find_drives();

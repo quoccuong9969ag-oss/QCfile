@@ -8,6 +8,7 @@ using System; using System.Text; using System.Runtime.InteropServices;
 public static class Win {
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -267,6 +268,27 @@ try {
     if ((Rows) -ne $small) { throw "Không về được icon nhỏ" }
     "ĐẠT | đổi và nhớ cỡ icon" | Out-Host
     Close
+
+    # Mở lên đã phóng to thì các phần bên trong phải phủ hết cửa sổ, và lần sau vẫn phóng to.
+    (Get-Content $settings -Raw) -replace "phong-to=\w+", "phong-to=co" | Set-Content $settings -NoNewline -Encoding utf8
+    foreach ($time in 1, 2) {
+        Open $tree
+        Wait-For "mở ở trạng thái phóng to, lần $time" { (Status) -like "2 mục*" }
+        $main = $script:app.MainWindowHandle
+        $list = [Win]::FindWindowEx($main, [IntPtr]::Zero, "SysListView32", $null)
+        $whole = New-Object Win+Rect; $area = New-Object Win+Rect; $inner = New-Object Win+Rect
+        [Win]::GetWindowRect($main, [ref]$whole) | Out-Null
+        [Win]::GetClientRect($main, [ref]$area) | Out-Null
+        [Win]::GetWindowRect($list, [ref]$inner) | Out-Null
+        Save-Shot "phong-to.png"
+        $right = $whole.Right - $inner.Right
+        $bottom = $whole.Bottom - $inner.Bottom
+        "ĐO | cửa sổ $($area.Right)x$($area.Bottom), danh sách cách mép phải $right, mép dưới $bottom" | Out-Host
+        if ($area.Right -lt 1010) { throw "Cửa sổ chưa phóng to" }
+        if ($right -gt 20 -or $bottom -gt 60) { throw "Danh sách không phủ hết cửa sổ phóng to" }
+        Close
+    }
+    (Get-Content $settings -Raw) -replace "phong-to=\w+", "phong-to=khong" | Set-Content $settings -NoNewline -Encoding utf8
 
     # Mục Explorer ẩn thì app cũng không hiện, kể cả khi bật hiện file ẩn; file ẩn thường thì hiện.
     $hidden = Join-Path $root "an"
