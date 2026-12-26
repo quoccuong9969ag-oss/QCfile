@@ -11,16 +11,34 @@ pub enum IconSize {
     Small,
     Medium,
     Large,
+    /// Xem dạng lưới, có hình thu nhỏ.
+    Grid,
+    BigGrid,
 }
 
 impl IconSize {
-    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
-    const NAMES: [&str; 3] = ["nho", "vua", "lon"];
+    pub const ALL: [Self; 5] = [
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::Grid,
+        Self::BigGrid,
+    ];
+    const NAMES: [&str; 5] = ["nho", "vua", "lon", "luoi", "luoi-lon"];
+
+    /// Cạnh của hình trong dạng lưới, tính theo màn hình 96 dpi. `None` là xem dạng danh sách.
+    pub fn tile(self) -> Option<i32> {
+        match self {
+            Self::Grid => Some(96),
+            Self::BigGrid => Some(176),
+            _ => None,
+        }
+    }
 
     pub fn step(self, bigger: bool) -> Self {
         let at = self as usize;
         Self::ALL[if bigger {
-            (at + 1).min(2)
+            (at + 1).min(Self::ALL.len() - 1)
         } else {
             at.saturating_sub(1)
         }]
@@ -40,7 +58,14 @@ pub struct Settings {
     /// Trái, trên, rộng, cao, tính theo màn hình 96 dpi cho rộng và cao.
     pub window: Option<[i32; 4]>,
     pub maximized: bool,
-    pub columns: [i32; 4],
+    /// Độ rộng của từng cột, theo thứ tự của `Column::ALL`.
+    pub widths: [i32; Column::COUNT],
+    pub shown: [bool; Column::COUNT],
+    pub group: Option<Column>,
+    /// Khung xem trước, và độ rộng của nó và của cột trái.
+    pub preview: bool,
+    pub preview_width: i32,
+    pub side_width: i32,
     pub icons: IconSize,
     /// Menu chuột phải có cả mục của Windows và phần mềm khác.
     pub shell_menu: bool,
@@ -58,14 +83,38 @@ impl Default for Settings {
             sandbox: PathBuf::new(),
             window: None,
             maximized: false,
-            columns: [360, 130, 90, 90],
+            widths: [360, 130, 90, 90, 260, 130, 160, 120, 80, 100],
+            shown: std::array::from_fn(|at| at < 4),
+            group: None,
+            preview: false,
+            preview_width: 340,
+            side_width: 210,
             icons: IconSize::Small,
             shell_menu: true,
         }
     }
 }
 
-const COLUMNS: [&str; 4] = ["ten", "ngay", "loai", "co"];
+const COLUMNS: [&str; Column::COUNT] = [
+    "ten",
+    "ngay",
+    "loai",
+    "co",
+    "cho",
+    "tao",
+    "tac-gia",
+    "ngang-doc",
+    "do-dai",
+    "trong",
+];
+
+fn column(name: &str) -> Option<Column> {
+    let at = COLUMNS.iter().position(|known| *known == name)?;
+    Some(Column::ALL[at])
+}
+
+const WIDTHS: std::ops::RangeInclusive<i32> = 30..=3000;
+pub const SIDE_WIDTHS: std::ops::RangeInclusive<i32> = 120..=1200;
 
 impl Settings {
     pub fn parse(text: &str) -> Self {
@@ -84,8 +133,8 @@ impl Settings {
                 "ghim" => settings.pins.push(value.into()),
                 "tab-dang-xem" => settings.active = value.parse().unwrap_or(0),
                 "sap-theo" => {
-                    if let Some(at) = COLUMNS.iter().position(|name| *name == value) {
-                        settings.sort.column = Column::ALL[at];
+                    if let Some(column) = column(value) {
+                        settings.sort.column = column;
                     }
                 }
                 "giam-dan" => settings.sort.descending = yes,
@@ -100,9 +149,40 @@ impl Settings {
                 "menu-windows" => settings.shell_menu = yes,
                 "phong-to" => settings.maximized = yes,
                 "cua-so" => settings.window = numbers(value).filter(|w| w[2] > 0 && w[3] > 0),
+                // Bốn cột đầu, như các bản trước 1.5 vẫn ghi.
                 "cot" => {
-                    if let Some(widths) = numbers(value) {
-                        settings.columns = widths.map(|width| width.clamp(30, 3000));
+                    for (old, new) in settings
+                        .widths
+                        .iter_mut()
+                        .zip(numbers(value).iter().flatten())
+                    {
+                        *old = clamp(*new, WIDTHS);
+                    }
+                }
+                "cot-hien" => {
+                    settings.shown = std::array::from_fn(|at| {
+                        at == 0 || value.split(' ').any(|name| name == COLUMNS[at])
+                    });
+                }
+                "cot-rong" => {
+                    for (name, width) in value.split(' ').filter_map(|part| part.split_once(':')) {
+                        if let Some((column, width)) = column(name).zip(width.parse().ok()) {
+                            settings.widths[column as usize] = clamp(width, WIDTHS);
+                        }
+                    }
+                }
+                "nhom-theo" => {
+                    settings.group = column(value).filter(|at| Column::GROUPS.contains(at));
+                }
+                "xem-truoc" => settings.preview = yes,
+                "xem-truoc-rong" => {
+                    if let Ok(width) = value.parse() {
+                        settings.preview_width = clamp(width, SIDE_WIDTHS);
+                    }
+                }
+                "cot-trai-rong" => {
+                    if let Ok(width) = value.parse() {
+                        settings.side_width = clamp(width, SIDE_WIDTHS);
                     }
                 }
                 _ => {}
@@ -136,11 +216,31 @@ impl Settings {
             line("cua-so", &list(window));
         }
         line("phong-to", yes(self.maximized));
-        line("cot", &list(self.columns));
+        let [name, modified, kind, size, ..] = self.widths;
+        line("cot", &list([name, modified, kind, size]));
+        let shown: Vec<&str> = COLUMNS
+            .into_iter()
+            .zip(self.shown)
+            .filter_map(|(name, shown)| shown.then_some(name))
+            .collect();
+        line("cot-hien", &shown.join(" "));
+        let widths = COLUMNS.iter().zip(self.widths).skip(4);
+        let widths: Vec<String> = widths.map(|(name, w)| format!("{name}:{w}")).collect();
+        line("cot-rong", &widths.join(" "));
+        if let Some(group) = self.group {
+            line("nhom-theo", COLUMNS[group as usize]);
+        }
+        line("xem-truoc", yes(self.preview));
+        line("xem-truoc-rong", &self.preview_width.to_string());
+        line("cot-trai-rong", &self.side_width.to_string());
         line("co-icon", IconSize::NAMES[self.icons as usize]);
         line("menu-windows", yes(self.shell_menu));
         out
     }
+}
+
+fn clamp(value: i32, range: std::ops::RangeInclusive<i32>) -> i32 {
+    value.clamp(*range.start(), *range.end())
 }
 
 fn numbers(text: &str) -> Option<[i32; 4]> {
@@ -167,11 +267,25 @@ mod tests {
             sandbox: r"D:\Thu".into(),
             window: Some([-5, 0, 900, 600]),
             maximized: true,
-            columns: [100, 200, 300, 400],
-            icons: IconSize::Large,
+            widths: std::array::from_fn(|at| 100 + at as i32),
+            shown: std::array::from_fn(|at| at % 2 == 0),
+            group: Some(Column::Author),
+            preview: true,
+            preview_width: 500,
+            side_width: 300,
+            icons: IconSize::BigGrid,
             shell_menu: false,
         };
         assert_eq!(Settings::parse(&settings.text()), settings);
+    }
+
+    #[test]
+    fn doc_file_cua_ban_cu() {
+        let settings = Settings::parse("cot=400 1 90 80\r\nsap-theo=co\r\n");
+        assert_eq!(settings.widths[..5], [400, 30, 90, 80, 260]);
+        assert_eq!(settings.shown, Settings::default().shown);
+        assert_eq!(settings.sort.column, Column::Size);
+        assert_eq!(Settings::parse("nhom-theo=trong").group, None);
     }
 
     #[test]
@@ -179,7 +293,7 @@ mod tests {
         let settings = Settings::parse("tab=C:\\\r\nrac\r\ntab-dang-xem=9\r\ncua-so=1 2\r\ncot=x");
         assert_eq!((settings.tabs.len(), settings.active), (1, 0));
         assert_eq!(settings.window, None);
-        assert_eq!(settings.columns, Settings::default().columns);
+        assert_eq!(settings.widths, Settings::default().widths);
         assert!(settings.sandbox_on, "không rõ thì bật chế độ thử");
     }
 }
