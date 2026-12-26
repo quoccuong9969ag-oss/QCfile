@@ -243,7 +243,14 @@ fn tim_trong_noi_dung() {
     println!("CKT | bộ lấy chữ PDF: {text:?}");
     let (deep, inside) = found(&lab.0, "tien dien", content);
     assert_eq!(inside, ["ngay-day.txt"]);
-    for name in ["ghi chú.txt", "rong.txt", "thư.docx", "bảng.xlsx", "cu.rtf"] {
+    for name in [
+        "ghi chú.txt",
+        "rong.txt",
+        "thư.docx",
+        "bảng.xlsx",
+        "cu.rtf",
+        "in.pdf",
+    ] {
         assert!(deep.contains(&format!(r"sâu\{name}")), "{name}: {deep:?}");
     }
     assert!(!deep.contains(&r"sâu\khac.txt".to_owned()));
