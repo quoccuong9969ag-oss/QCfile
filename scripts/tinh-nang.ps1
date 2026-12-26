@@ -80,8 +80,8 @@ function Press([byte[]]$Keys) {
     foreach ($key in $Keys) { [Tn]::keybd_event($key, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 15 }
     Start-Sleep -Milliseconds 100
 }
-function Type([string]$Text) { foreach ($letter in $Text.ToUpper().ToCharArray()) { Press @([byte]$letter) } }
-function Find([string]$Text) { Start-Sleep -Milliseconds 1300; Type $Text; Start-Sleep -Milliseconds 100 }
+function Write-Keys([string]$Text) { foreach ($letter in $Text.ToUpper().ToCharArray()) { Press @([byte]$letter) } }
+function Find([string]$Text) { Start-Sleep -Milliseconds 1300; Write-Keys $Text; Start-Sleep -Milliseconds 100 }
 function Command([int]$Index) { [Tn]::PostMessageW($script:main, 0x111, [IntPtr](100 + $Index), [IntPtr]0) | Out-Null }
 function Open([string]$Path, [string]$More = "") {
     "che-do-thu=khong`r`ncua-so=0 0 1000 640`r`n$More" | Set-Content $settings -NoNewline -Encoding utf8
@@ -104,6 +104,16 @@ function Drag-By([int]$X, [int]$Y, [int]$By) {
 }
 function Area([IntPtr]$Window) { $area = New-Object Tn+Rect; [Tn]::GetWindowRect($Window, [ref]$area) | Out-Null; $area }
 
+$failed = @()
+# Chạy từng phần riêng: một phần lỗi thì các phần sau vẫn chạy.
+function Part([string]$Name, [scriptblock]$Steps) {
+    try { . $Steps; Close } catch {
+        "LỖI | ${Name}: $_ $($_.InvocationInfo.PositionMessage)" | Out-Host
+        $script:failed += $Name
+        $script:inMenu = $false
+        if (-not $script:app.HasExited) { $script:app.Kill(); $script:app.WaitForExit() }
+    }
+}
 try {
     foreach ($name in "do1", "do2", "do3") {
         $image = New-Object Drawing.Bitmap 400, 300
@@ -118,182 +128,204 @@ try {
     $writer.Write("<w:p><w:t>Trong file Word</w:t></w:p>"); $writer.Dispose(); $zip.Dispose(); $stream.Dispose()
 
     # Lưới có hình thu nhỏ.
-    Open $folder
-    $list = Child "SysListView32"
-    Wait-For "mở thư mục thử" { (Status) -like "7 mục*" }
-    $before = (Look $list).Red
-    Command 47
-    Wait-For "chuyển sang lưới" { [int][Tn]::Send($list, 0x108F, [IntPtr]0, [IntPtr]0) -ne 1 }
-    Wait-For "lưới hiện hình thật của ảnh" { (Look $list).Red -gt 3000 }
-    "ĐO | điểm đỏ trước $before, sau $((Look $list).Red)" | Out-Host
-    (Shot "luoi-lon.png").Dispose()
-    Command 46
-    Start-Sleep -Milliseconds 600
-    Wait-For "lưới vừa cũng có hình" { (Look $list).Red -gt 900 }
-    (Shot "luoi-vua.png").Dispose()
-    Command 40
-    Wait-For "về lại danh sách" { [int][Tn]::Send($list, 0x108F, [IntPtr]0, [IntPtr]0) -eq 1 -and (Look $list).Red -lt 900 }
+    Part "lưới" {
+        Open $folder
+        $list = Child "SysListView32"
+        Wait-For "mở thư mục thử" { (Status) -like "7 mục*" }
+        $before = (Look $list).Red
+        Command 47
+        Wait-For "chuyển sang lưới" { [int][Tn]::Send($list, 0x108F, [IntPtr]0, [IntPtr]0) -ne 1 }
+        Wait-For "lưới hiện hình thật của ảnh" { (Look $list).Red -gt 3000 }
+        "ĐO | điểm đỏ trước $before, sau $((Look $list).Red)" | Out-Host
+        (Shot "luoi-lon.png").Dispose()
+        Command 46
+        Start-Sleep -Milliseconds 600
+        Wait-For "lưới vừa cũng có hình" { (Look $list).Red -gt 900 }
+        (Shot "luoi-vua.png").Dispose()
+        Command 40
+        Wait-For "về lại danh sách" { [int][Tn]::Send($list, 0x108F, [IntPtr]0, [IntPtr]0) -eq 1 -and (Look $list).Red -lt 900 }
+    }
 
     # Khung xem trước.
-    $pane = Child "QCfilePreview"
-    Press @(18, 80)
-    Wait-For "Alt+P mở khung xem trước" { [Tn]::IsWindowVisible($pane) }
-    Find "do1"
-    Wait-For "xem trước ảnh" { (Look $pane).Red -gt 2000 }
-    (Shot "xem-truoc-anh.png").Dispose()
-    $text = Child "Edit" $pane; $hosted = Child "Static" $pane
-    Find "ghi"
-    Wait-For "xem trước file chữ" { [Tn]::IsWindowVisible($text) -and [Tn]::Text($text).Trim() -eq "Tiền điện tháng Ba" }
-    Find "word"
-    Wait-For "xem trước Word khi máy không có Office" { [Tn]::IsWindowVisible($hosted) -or [Tn]::Text($text).Trim() -eq "Trong file Word" }
-    (Shot "xem-truoc-word.png").Dispose()
-    Find "van"
-    Wait-For "xem trước RTF" { ([Tn]::IsWindowVisible($hosted) -and (Child $null $hosted)) -or [Tn]::Text($text) -like "*chu trong rtf*" }
-    Start-Sleep -Milliseconds 700
-    (Shot "xem-truoc-rtf.png").Dispose()
-    "ĐO | RTF do bộ xem trước của Windows vẽ: $([Tn]::IsWindowVisible($hosted))" | Out-Host
-    # Đang xem trước vẫn đổi tên được file.
-    Press @(113); Type "vanmoi"; Press @(13)
-    Wait-For "đổi tên file đang xem trước" { Test-Path (Join-Path $folder "VANMOI.rtf") }
-    Press @(17, 90)
-    Wait-For "trả tên cũ" { Test-Path (Join-Path $folder "van.rtf") }
+    Part "xem trước" {
+        Open $folder
+        Wait-For "mở thư mục thử" { (Status) -like "7 mục*" }
+        $pane = Child "QCfilePreview"
+        Press @(18, 80)
+        Wait-For "Alt+P mở khung xem trước" { [Tn]::IsWindowVisible($pane) }
+        Find "do1"
+        Wait-For "xem trước ảnh" { (Look $pane).Red -gt 2000 }
+        (Shot "xem-truoc-anh.png").Dispose()
+        $text = Child "Edit" $pane; $hosted = Child "Static" $pane
+        Find "ghi"
+        Wait-For "xem trước file chữ" { [Tn]::IsWindowVisible($text) -and [Tn]::Text($text).Trim() -eq "Tiền điện tháng Ba" }
+        Find "word"
+        Wait-For "xem trước Word khi máy không có Office" { [Tn]::IsWindowVisible($hosted) -or [Tn]::Text($text).Trim() -eq "Trong file Word" }
+        (Shot "xem-truoc-word.png").Dispose()
+        Find "van"
+        Wait-For "xem trước RTF" { ([Tn]::IsWindowVisible($hosted) -and (Child $null $hosted)) -or [Tn]::Text($text) -like "*chu trong rtf*" }
+        Start-Sleep -Milliseconds 700
+        (Shot "xem-truoc-rtf.png").Dispose()
+        "ĐO | RTF do bộ xem trước của Windows vẽ: $([Tn]::IsWindowVisible($hosted))" | Out-Host
+        # Đang xem trước vẫn đổi tên được file.
+        Press @(113); Write-Keys "vanmoi"; Press @(13)
+        Wait-For "đổi tên file đang xem trước" { Test-Path (Join-Path $folder "VANMOI.rtf") }
+        Press @(17, 90)
+        Wait-For "trả tên cũ" { Test-Path (Join-Path $folder "van.rtf") }
+    }
 
     # Kéo khe đổi độ rộng, và nhớ cho lần sau.
-    $tree = Child "SysTreeView32"
-    $side = Area $tree
-    Drag-By ($side.Right + 2) ($side.Top + 200) 80
-    $wider = Area $tree
-    "ĐO | cột trái $($side.Right - $side.Left) thành $($wider.Right - $wider.Left)" | Out-Host
-    if ([Math]::Abs($wider.Right - $side.Right - 80) -gt 12) { throw "Kéo khe không đổi độ rộng cột trái" }
-    $old = Area $pane
-    Drag-By ($old.Left - 2) ($old.Top + 200) -60
-    $new = Area $pane
-    if ([Math]::Abs($old.Left - $new.Left - 60) -gt 12) { throw "Kéo khe không đổi độ rộng khung xem trước: $($old.Left) thành $($new.Left)" }
-    "ĐẠT | kéo khe đổi độ rộng hai bên" | Out-Host
-    Press @(18, 80)
-    Wait-For "Alt+P tắt khung xem trước" { -not [Tn]::IsWindowVisible($pane) }
+    Part "kéo khe" {
+        Open $folder "xem-truoc=co`r`n"
+        Wait-For "mở thư mục thử" { (Status) -like "7 mục*" }
+        $tree = Child "SysTreeView32"; $pane = Child "QCfilePreview"
+        $side = Area $tree
+        Drag-By ($side.Right + 2) ($side.Top + 200) 80
+        $wider = Area $tree
+        "ĐO | cột trái $($side.Right - $side.Left) thành $($wider.Right - $wider.Left)" | Out-Host
+        if ([Math]::Abs($wider.Right - $side.Right - 80) -gt 12) { throw "Kéo khe không đổi độ rộng cột trái" }
+        $old = Area $pane
+        Drag-By ($old.Left - 2) ($old.Top + 200) -60
+        $new = Area $pane
+        if ([Math]::Abs($old.Left - $new.Left - 60) -gt 12) { throw "Kéo khe không đổi độ rộng khung xem trước: $($old.Left) thành $($new.Left)" }
+        "ĐẠT | kéo khe đổi độ rộng hai bên" | Out-Host
+        Press @(18, 80)
+        Wait-For "Alt+P tắt khung xem trước" { -not [Tn]::IsWindowVisible($pane) }
+    }
 
     # Đổi tên nhiều file.
-    Find "do1"
-    Press @(16, 40); Press @(16, 40)
-    Press @(113)
-    Wait-For "F2 với nhiều file mở bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero }
-    $box = [Tn]::FindWindow("QCfileBatch", $null)
-    $way = Child "ComboBox" $box
-    [Tn]::Send($way, 0x14E, [IntPtr]1, [IntPtr]0) | Out-Null
-    [Tn]::Send($box, 0x111, [IntPtr](1 -shl 16 -bor 10), $way) | Out-Null
-    $first = Child "Edit" $box; $second = [Tn]::FindWindowEx($box, $first, "Edit", $null)
-    if ([Tn]::Text($first) -ne "do") { throw "Gợi ý tên sai: $([Tn]::Text($first))" }
-    [Tn]::SendText($first, 12, [IntPtr]0, "Đà Lạt") | Out-Null
-    [Tn]::SendText($second, 12, [IntPtr]0, "08") | Out-Null
-    (Shot "doi-ten-nhieu.png" $box).Dispose()
-    $yes = [Tn]::FindWindowEx($box, [IntPtr]::Zero, "Button", "Đổi tên")
-    [Tn]::PostMessageW($yes, 0xF5, [IntPtr]0, [IntPtr]0) | Out-Null
-    Wait-For "đổi tên ba file kèm số" { @("08", "09", "10" | Where-Object { Test-Path (Join-Path $folder "Đà Lạt $_.png") }).Count -eq 3 }
-    if ([Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero) { throw "Bảng đổi tên chưa đóng" }
-    Start-Sleep -Milliseconds 500
-    Press @(17, 90)
-    Wait-For "một lần Ctrl+Z trả cả ba tên" { @("do1", "do2", "do3" | Where-Object { Test-Path (Join-Path $folder "$_.png") }).Count -eq 3 }
+    Part "đổi tên nhiều" {
+        Open $folder
+        Wait-For "mở thư mục thử" { (Status) -like "7 mục*" }
+        Find "do1"
+        Press @(16, 40); Press @(16, 40)
+        Press @(113)
+        Wait-For "F2 với nhiều file mở bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero }
+        $box = [Tn]::FindWindow("QCfileBatch", $null)
+        $way = Child "ComboBox" $box
+        [Tn]::Send($way, 0x14E, [IntPtr]1, [IntPtr]0) | Out-Null
+        [Tn]::Send($box, 0x111, [IntPtr](1 -shl 16 -bor 10), $way) | Out-Null
+        $first = Child "Edit" $box; $second = [Tn]::FindWindowEx($box, $first, "Edit", $null)
+        if ([Tn]::Text($first) -ne "do") { throw "Gợi ý tên sai: $([Tn]::Text($first))" }
+        [Tn]::SendText($first, 12, [IntPtr]0, "Đà Lạt") | Out-Null
+        [Tn]::SendText($second, 12, [IntPtr]0, "08") | Out-Null
+        (Shot "doi-ten-nhieu.png" $box).Dispose()
+        $yes = [Tn]::FindWindowEx($box, [IntPtr]::Zero, "Button", "Đổi tên")
+        [Tn]::PostMessageW($yes, 0xF5, [IntPtr]0, [IntPtr]0) | Out-Null
+        Wait-For "đổi tên ba file kèm số" { @("08", "09", "10" | Where-Object { Test-Path (Join-Path $folder "Đà Lạt $_.png") }).Count -eq 3 }
+        if ([Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero) { throw "Bảng đổi tên chưa đóng" }
+        Start-Sleep -Milliseconds 500
+        Press @(17, 90)
+        Wait-For "một lần Ctrl+Z trả cả ba tên" { @("do1", "do2", "do3" | Where-Object { Test-Path (Join-Path $folder "$_.png") }).Count -eq 3 }
+    }
 
     # Tìm theo nội dung, bằng menu của nút Lọc.
-    $button = [Tn]::FindWindowEx($script:main, [IntPtr]::Zero, "Button", "Lọc ▾")
-    "chu Dien trong con" | Set-Content (Join-Path $folder "Kho\Trong\sau.txt")
-    Start-Sleep -Milliseconds 500
-    [Tn]::PostMessageW($button, 0xF5, [IntPtr]0, [IntPtr]0) | Out-Null
-    $script:inMenu = $true
-    Wait-For "nút Lọc mở menu" { $menu = [Tn]::FindWindow("#32768", $null); $menu -ne [IntPtr]::Zero -and [Tn]::IsWindowVisible($menu) }
-    Press @(40); Press @(13)
-    $script:inMenu = $false
-    Press @(17, 70); Type "dien"
-    Wait-For "tìm trong nội dung, cả thư mục con" { (Status) -like "2 mục*" }
-    Start-Sleep -Milliseconds 700
-    (Shot "tim-noi-dung.png").Dispose()
-    Press @(27)
-    Wait-For "Esc trả lại danh sách" { (Status) -like "7 mục*" }
+    Part "tìm nội dung" {
+        Open $folder
+        Wait-For "mở thư mục thử" { (Status) -like "7 mục*" }
+        $button = [Tn]::FindWindowEx($script:main, [IntPtr]::Zero, "Button", "Lọc ▾")
+        "chu Dien trong con" | Set-Content (Join-Path $folder "Kho\Trong\sau.txt")
+        Start-Sleep -Milliseconds 500
+        [Tn]::PostMessageW($button, 0xF5, [IntPtr]0, [IntPtr]0) | Out-Null
+        $script:inMenu = $true
+        Wait-For "nút Lọc mở menu" { $menu = [Tn]::FindWindow("#32768", $null); $menu -ne [IntPtr]::Zero -and [Tn]::IsWindowVisible($menu) }
+        Press @(40); Press @(13)
+        $script:inMenu = $false
+        Press @(17, 70); Write-Keys "dien"
+        Wait-For "tìm trong nội dung, cả thư mục con" { (Status) -like "2 mục*" }
+        Start-Sleep -Milliseconds 700
+        (Shot "tim-noi-dung.png").Dispose()
+        Press @(27)
+        Wait-For "Esc trả lại danh sách" { (Status) -like "7 mục*" }
+    }
 
     # This PC, cây thư mục.
-    Close
-    Open "::may-tinh"
-    Wait-For "mở This PC trong app" { (Title) -like "This PC*" -and (Count) -ge 1 }
-    (Shot "this-pc.png").Dispose()
-    Press @(36); Press @(13)
-    Wait-For "Enter vào ổ đĩa" { (Title) -notlike "This PC*" -and (Count) -gt 3 }
-    Press @(18, 38)
-    Wait-For "Alt+lên từ ổ đĩa về This PC" { (Title) -like "This PC*" }
-    $tree = Child "SysTreeView32"
-    $before = [int][Tn]::Send($tree, 0x1105, [IntPtr]0, [IntPtr]0)
-    # Tìm mục đầu tiên có thể bung ra: thử từng mục đang thấy.
-    $item = [Tn]::Send($tree, 0x110A, [IntPtr]5, [IntPtr]0)
-    while ($item -ne [IntPtr]::Zero) {
-        [Tn]::Send($tree, 0x1102, [IntPtr]2, $item) | Out-Null
-        $item = [Tn]::Send($tree, 0x110A, [IntPtr]6, $item)
+    Part "This PC" {
+        Open "::may-tinh"
+        Wait-For "mở This PC trong app" { (Title) -like "This PC*" -and (Count) -ge 1 }
+        (Shot "this-pc.png").Dispose()
+        Press @(36); Press @(13)
+        Wait-For "Enter vào ổ đĩa" { (Title) -notlike "This PC*" -and (Count) -gt 3 }
+        Press @(18, 38)
+        Wait-For "Alt+lên từ ổ đĩa về This PC" { (Title) -like "This PC*" }
+        $tree = Child "SysTreeView32"
+        $before = [int][Tn]::Send($tree, 0x1105, [IntPtr]0, [IntPtr]0)
+        # Tìm mục đầu tiên có thể bung ra: thử từng mục đang thấy.
+        $item = [Tn]::Send($tree, 0x110A, [IntPtr]5, [IntPtr]0)
+        while ($item -ne [IntPtr]::Zero) {
+            [Tn]::Send($tree, 0x1102, [IntPtr]2, $item) | Out-Null
+            $item = [Tn]::Send($tree, 0x110A, [IntPtr]6, $item)
+        }
+        Wait-For "bung thư mục con ở cột trái" { [int][Tn]::Send($tree, 0x1105, [IntPtr]0, [IntPtr]0) -gt $before + 3 }
+        (Shot "cay-thu-muc.png").Dispose()
+        "ĐO | cột trái có $before mục, bung ra có $([int][Tn]::Send($tree, 0x1105, [IntPtr]0, [IntPtr]0))" | Out-Host
     }
-    Wait-For "bung thư mục con ở cột trái" { [int][Tn]::Send($tree, 0x1105, [IntPtr]0, [IntPtr]0) -gt $before + 3 }
-    (Shot "cay-thu-muc.png").Dispose()
-    "ĐO | cột trái có $before mục, bung ra có $([int][Tn]::Send($tree, 0x1105, [IntPtr]0, [IntPtr]0))" | Out-Host
-    Close
 
     # Thùng rác.
-    Clear-RecycleBin -Force -ErrorAction SilentlyContinue
-    Open $folder
-    Wait-For "mở lại thư mục thử" { (Status) -like "7 mục*" }
-    Find "do1"; Press @(46)
-    Wait-For "xóa do1" { -not (Test-Path (Join-Path $folder "do1.png")) }
-    Start-Sleep -Milliseconds 300
-    Find "do2"; Press @(46)
-    Wait-For "xóa do2" { -not (Test-Path (Join-Path $folder "do2.png")) }
-    Close
-    Open "::thung-rac"
-    Wait-For "mở Thùng rác trong app" { (Title) -like "Thùng rác*" -and (Count) -eq 2 }
-    (Shot "thung-rac.png").Dispose()
-    Find "do1"
-    Command 50
-    Wait-For "khôi phục đúng chỗ cũ" { Test-Path (Join-Path $folder "do1.png") }
-    Wait-For "Thùng rác còn một mục" { (Count) -eq 1 }
-    Command 51
-    Wait-For "dọn sạch thì hỏi trước" { [Tn]::FindWindow("#32770", "QCfile") -ne [IntPtr]::Zero }
-    $ask = [Tn]::FindWindow("#32770", "QCfile")
-    [Tn]::PostMessageW($ask, 0x466, [IntPtr]101, [IntPtr]0) | Out-Null
-    Start-Sleep -Milliseconds 800
-    if ((Count) -ne 1) { throw "Bấm Không mà vẫn dọn" }
-    Command 51
-    Wait-For "hỏi lại lần nữa" { [Tn]::FindWindow("#32770", "QCfile") -ne [IntPtr]::Zero }
-    [Tn]::PostMessageW([Tn]::FindWindow("#32770", "QCfile"), 0x466, [IntPtr]100, [IntPtr]0) | Out-Null
-    Wait-For "dọn sạch Thùng rác" { (Count) -eq 0 }
-    Close
+    Part "Thùng rác" {
+        Clear-RecycleBin -Force -ErrorAction SilentlyContinue
+        Open $folder
+        Wait-For "mở lại thư mục thử" { (Status) -like "7 mục*" }
+        Find "do1"; Press @(46)
+        Wait-For "xóa do1" { -not (Test-Path (Join-Path $folder "do1.png")) }
+        Start-Sleep -Milliseconds 300
+        Find "do2"; Press @(46)
+        Wait-For "xóa do2" { -not (Test-Path (Join-Path $folder "do2.png")) }
+        Close
+        Open "::thung-rac"
+        Wait-For "mở Thùng rác trong app" { (Title) -like "Thùng rác*" -and (Count) -eq 2 }
+        (Shot "thung-rac.png").Dispose()
+        Find "do1"
+        Command 50
+        Wait-For "khôi phục đúng chỗ cũ" { Test-Path (Join-Path $folder "do1.png") }
+        Wait-For "Thùng rác còn một mục" { (Count) -eq 1 }
+        Command 51
+        Wait-For "dọn sạch thì hỏi trước" { [Tn]::FindWindow("#32770", "QCfile") -ne [IntPtr]::Zero }
+        $ask = [Tn]::FindWindow("#32770", "QCfile")
+        [Tn]::PostMessageW($ask, 0x466, [IntPtr]101, [IntPtr]0) | Out-Null
+        Start-Sleep -Milliseconds 800
+        if ((Count) -ne 1) { throw "Bấm Không mà vẫn dọn" }
+        Command 51
+        Wait-For "hỏi lại lần nữa" { [Tn]::FindWindow("#32770", "QCfile") -ne [IntPtr]::Zero }
+        [Tn]::PostMessageW([Tn]::FindWindow("#32770", "QCfile"), 0x466, [IntPtr]100, [IntPtr]0) | Out-Null
+        Wait-For "dọn sạch Thùng rác" { (Count) -eq 0 }
+    }
 
     # Thêm cột, chia nhóm, và giao diện tối.
-    $personal = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-    New-Item $personal -Force | Out-Null
-    Set-ItemProperty $personal AppsUseLightTheme 0 -Type DWord
-    Open $folder "nhom-theo=loai`r`ncot-hien=ngay loai co tao ngang-doc`r`nxem-truoc=co`r`n"
-    # Sáu mục, thêm tiêu đề: Thư mục, và từng loại file.
-    Wait-For "chia nhóm theo loại" { (Status) -like "6 mục*" -and (Count) -ge 9 }
-    $header = Child "SysHeader32" (Child "SysListView32")
-    if ([int][Tn]::Send($header, 0x1200, [IntPtr]0, [IntPtr]0) -ne 6) { throw "Thiếu cột" }
-    Press @(17, 65)
-    Start-Sleep -Milliseconds 900
-    if ((Status) -notlike "*6 mục*") { throw "Chọn hết không đúng: $(Status)" }
-    (Shot "nhom-toi.png").Dispose()
-    Find "ghi"
-    $pane = Child "QCfilePreview"
-    Wait-For "xem trước khi mở lại app" { [Tn]::IsWindowVisible((Child "Edit" $pane)) }
-    $dark = (Look $pane).Back, (Look (Child "SysListView32")).Back
-    Press @(17, 65); Press @(113)
-    Wait-For "bảng đổi tên lúc tối" { [Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero }
-    $box = [Tn]::FindWindow("QCfileBatch", $null)
-    Start-Sleep -Milliseconds 400
-    (Shot "doi-ten-toi.png" $box).Dispose()
-    $dark += (Look (Child "SysListView32" $box) $box).Back, (Look (Child "Edit" $box) $box).Back, (Look (Child "ComboBox" $box) $box).Back
-    "ĐO | nền lúc tối: khung xem trước, danh sách, bảng đổi tên, ô gõ, ô chọn = $dark" | Out-Host
-    if ($dark | Where-Object { $_ -gt 110 }) { throw "Có phần vẫn sáng khi Windows tối" }
-    Press @(27)
-    Wait-For "Esc đóng bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", $null) -eq [IntPtr]::Zero }
-    Set-ItemProperty $personal AppsUseLightTheme 1 -Type DWord
-    Close
-    $saved = Get-Content $settings -Raw
-    if ($saved -notlike "*nhom-theo=loai*" -or $saved -notlike "*xem-truoc=co*") { throw "Không nhớ cách xem: $saved" }
-    "ĐẠT | nhớ cột, nhóm, khung xem trước" | Out-Host
+    Part "cột, nhóm, tối" {
+        $personal = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        New-Item $personal -Force | Out-Null
+        Set-ItemProperty $personal AppsUseLightTheme 0 -Type DWord
+        Open $folder "nhom-theo=loai`r`ncot-hien=ngay loai co tao ngang-doc`r`nxem-truoc=co`r`n"
+        # Sáu mục, thêm tiêu đề: Thư mục, và từng loại file.
+        Wait-For "chia nhóm theo loại" { (Status) -like "6 mục*" -and (Count) -ge 9 }
+        $header = Child "SysHeader32" (Child "SysListView32")
+        if ([int][Tn]::Send($header, 0x1200, [IntPtr]0, [IntPtr]0) -ne 6) { throw "Thiếu cột" }
+        Press @(17, 65)
+        Start-Sleep -Milliseconds 900
+        if ((Status) -notlike "*6 mục*") { throw "Chọn hết không đúng: $(Status)" }
+        (Shot "nhom-toi.png").Dispose()
+        Find "ghi"
+        $pane = Child "QCfilePreview"
+        Wait-For "xem trước khi mở lại app" { [Tn]::IsWindowVisible((Child "Edit" $pane)) }
+        $dark = (Look $pane).Back, (Look (Child "SysListView32")).Back
+        Press @(17, 65); Press @(113)
+        Wait-For "bảng đổi tên lúc tối" { [Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero }
+        $box = [Tn]::FindWindow("QCfileBatch", $null)
+        Start-Sleep -Milliseconds 400
+        (Shot "doi-ten-toi.png" $box).Dispose()
+        $dark += (Look (Child "SysListView32" $box) $box).Back, (Look (Child "Edit" $box) $box).Back, (Look (Child "ComboBox" $box) $box).Back
+        "ĐO | nền lúc tối: khung xem trước, danh sách, bảng đổi tên, ô gõ, ô chọn = $dark" | Out-Host
+        if ($dark | Where-Object { $_ -gt 110 }) { throw "Có phần vẫn sáng khi Windows tối" }
+        Press @(27)
+        Wait-For "Esc đóng bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", $null) -eq [IntPtr]::Zero }
+        Set-ItemProperty $personal AppsUseLightTheme 1 -Type DWord
+        Close
+        $saved = Get-Content $settings -Raw
+        if ($saved -notlike "*nhom-theo=loai*" -or $saved -notlike "*xem-truoc=co*") { throw "Không nhớ cách xem: $saved" }
+        "ĐẠT | nhớ cột, nhóm, khung xem trước" | Out-Host
+    }
+    if ($failed) { throw "Lỗi ở: $($failed -join ", ")" }
 } finally {
     if ($script:app -and -not $script:app.HasExited) { $script:app.Kill() }
 }
