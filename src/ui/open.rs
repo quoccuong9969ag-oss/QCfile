@@ -18,7 +18,8 @@ use windows::{
                 SHELLEXECUTEINFOW, SHOpenWithDialog, ShellExecuteExW, ShellLink,
             },
             WindowsAndMessaging::{
-                DispatchMessageW, GetMessageW, KillTimer, MSG, SW_SHOWNORMAL, SetTimer, WM_TIMER,
+                DispatchMessageW, GetMessageW, KillTimer, MSG, SW_SHOWNORMAL, SetTimer,
+                TranslateMessage, WM_TIMER,
             },
         },
     },
@@ -110,12 +111,12 @@ fn run(owner: HWND, path: &Path, how: How) {
     // SAFETY: các chuỗi trong `info` sống tới hết lời gọi. Lỗi thì Windows tự báo.
     let shown = unsafe { ShellExecuteExW(&mut info) }.is_ok();
     if shown && how == How::Properties {
-        wait_for_properties();
+        wait_for_windows(|| false);
     }
 }
 
-/// Hộp Thuộc tính sống trên luồng đã mở nó: giữ luồng tới khi hộp đóng.
-fn wait_for_properties() {
+/// Hộp Thuộc tính sống trên luồng đã mở nó: giữ luồng tới khi mọi hộp đã đóng và `is_busy` hết bận.
+pub fn wait_for_windows(is_busy: impl Fn() -> bool) {
     use windows::Win32::{
         Foundation::{LPARAM, TRUE},
         System::Threading::GetCurrentThreadId,
@@ -136,6 +137,7 @@ fn wait_for_properties() {
     unsafe {
         let timer = SetTimer(None, 0, 500, None);
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
             if message.message == WM_TIMER {
                 let mut windows = 0u32;
@@ -144,7 +146,11 @@ fn wait_for_properties() {
                     Some(count),
                     LPARAM(&raw mut windows as isize),
                 );
-                idle = if windows == 0 { idle + 1 } else { 0 };
+                idle = if windows == 0 && !is_busy() {
+                    idle + 1
+                } else {
+                    0
+                };
                 if idle >= 4 {
                     break;
                 }

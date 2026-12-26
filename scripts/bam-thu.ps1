@@ -9,6 +9,17 @@ public static class Win {
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuStringW(IntPtr menu, uint index, StringBuilder text, int size, uint flags);
+    public static string[] Items(IntPtr menu) {
+        var items = new string[Math.Max(0, GetMenuItemCount(menu))];
+        for (int i = 0; i < items.Length; i++) {
+            var b = new StringBuilder(300); GetMenuStringW(menu, (uint)i, b, 300, 0x400);
+            items[i] = b.ToString().Replace("&", "") + (GetSubMenu(menu, i) != IntPtr.Zero ? " >" : "");
+        }
+        return items;
+    }
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -267,6 +278,95 @@ try {
     Press @($Ctrl, 0xBD)
     if ((Rows) -ne $small) { throw "Không về được icon nhỏ" }
     "ĐẠT | đổi và nhớ cỡ icon" | Out-Host
+    Close
+
+    # Menu chuột phải có mục của Windows và phần mềm khác, chạy ở tiến trình riêng.
+    $right = Join-Path $root "chuot-phai"
+    New-Item $right -ItemType Directory | Out-Null
+    "mot" | Set-Content (Join-Path $right "aa1.txt")
+    "hai" | Set-Content (Join-Path $right "bb2.txt")
+    function Tap([byte[]]$Keys) {
+        foreach ($key in $Keys) {
+            [Win]::keybd_event($key, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 20
+            [Win]::keybd_event($key, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
+        }
+    }
+    function Popup-Window {
+        $found = [Win]::FindWindow("#32768", $null)
+        if ($found -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($found)) { $found } else { [IntPtr]::Zero }
+    }
+    # Trả về các mục; vạch ngăn là chuỗi rỗng.
+    function Right-Click([string]$What) {
+        Press @(0x5D)
+        Wait-For "menu chuột phải: $What" { (Popup-Window) -ne [IntPtr]::Zero }
+        Start-Sleep -Milliseconds 300
+        $script:menu = [Win]::SendMessage((Popup-Window), 0x1E1, [IntPtr]::Zero, $null)
+        $script:items = [Win]::Items($script:menu)
+        "ĐO | $($What): $($script:items -join ' | ')" | Out-Host
+    }
+    function Pick([string]$Name) {
+        $at = [array]::FindIndex($script:items, [Predicate[string]] { param($text) $text -like $Name })
+        if ($at -lt 0) { throw "Menu không có $Name" }
+        1..@($script:items[0..$at] | Where-Object { $_ }).Count | ForEach-Object { Tap @(40) }
+    }
+    function Only-Main { @(Get-Process qcfile).Count -eq 1 }
+    Open $right
+    Wait-For "mở thư mục thử menu" { (Status) -like "2 mục*" }
+    Find "aa1"
+    Right-Click "một file"
+    Save-Shot "menu-chuot-phai.png"
+    foreach ($name in "Send to*>", "Create shortcut*", "Xóa vào Thùng rác*", "Đổi tên*", "Thuộc tính*") {
+        if (-not ($items -like $name)) { throw "Menu thiếu $name" }
+    }
+    foreach ($name in "Delete", "Rename", "Cut", "Copy", "Properties", "Open") {
+        if ($items -contains $name) { throw "Còn mục $name của Windows, sẽ không qua phần chống mất file" }
+    }
+    Tap @($Escape)
+    Wait-For "Esc đóng menu, tiến trình riêng tự thoát" { Only-Main }
+    if ([Win]::GetForegroundWindow() -ne $script:app.MainWindowHandle) { throw "Đóng menu mà cửa sổ chính không nhận bàn phím" }
+
+    Right-Click "tạo lối tắt"
+    Pick "Create shortcut*"
+    Tap @($Enter)
+    Wait-For "mục của Windows chạy được" { @(Get-ChildItem $right -Filter *.lnk).Count -eq 1 }
+    Wait-For "danh sách hiện lối tắt" { (Status) -like "3 mục*" }
+    Wait-For "tiến trình riêng tự thoát sau khi xong" { Only-Main }
+
+    Find "bb2"
+    Right-Click "xóa"
+    Pick "Xóa vào Thùng rác*"
+    Tap @($Enter)
+    Wait-For "Xóa trong menu đi qua QCfile" { -not (Test-Path (Join-Path $right "bb2.txt")) }
+    if (-not (Test-Path (Join-Path $right "aa1.txt"))) { throw "Xóa nhầm file" }
+    Wait-For "danh sách bớt một mục" { (Status) -like "2 mục*" }
+    Press @($Ctrl, 90)
+    Wait-For "Ctrl+Z lấy lại file xóa từ menu" { Test-Path (Join-Path $right "bb2.txt") }
+    Wait-For "danh sách đủ 3 mục" { (Status) -like "3 mục*" }
+
+    Press @($Ctrl, 65)
+    Right-Click "nhiều file"
+    Tap @($Escape)
+    Wait-For "đóng menu nhiều file" { Only-Main }
+    Close
+
+    $empty = Join-Path $right "Trong"
+    New-Item $empty -ItemType Directory | Out-Null
+    Open $empty
+    Wait-For "mở thư mục trống" { (Status) -like "0 mục*" }
+    Right-Click "chỗ trống"
+    Pick "New >"
+    Tap @(39)
+    Start-Sleep -Milliseconds 500
+    $at = [array]::IndexOf($items, "New >")
+    $items = [Win]::Items([Win]::GetSubMenu($menu, $at))
+    "ĐO | menu New: $($items -join ' | ')" | Out-Host
+    $at = [array]::IndexOf($items, "Text Document")
+    if ($at -lt 0) { throw "Menu New không có Text Document" }
+    # Mở menu con bằng phím thì mục đầu đã được chọn sẵn.
+    1..@($items[0..$at] | Where-Object { $_ }).Count | Select-Object -Skip 1 | ForEach-Object { Tap @(40) }
+    Tap @($Enter)
+    Wait-For "New tạo file mới" { @(Get-ChildItem $empty -Filter *.txt).Count -eq 1 }
+    Wait-For "đóng menu New" { Only-Main }
     Close
 
     # Mở lên đã phóng to thì các phần bên trong phải phủ hết cửa sổ, và lần sau vẫn phóng to.

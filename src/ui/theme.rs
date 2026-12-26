@@ -119,6 +119,11 @@ pub fn start(ui: Ui) {
     }
 }
 
+/// Màu menu cho tiến trình chỉ có menu.
+pub fn prepare_menus(window: HWND) {
+    allow_dark(&[window], wants_dark());
+}
+
 /// Windows báo có cài đặt đổi: đổi màu ngay nếu là đổi sáng, tối.
 pub fn refresh(ui: Ui) {
     let dark = wants_dark();
@@ -129,7 +134,7 @@ pub fn refresh(ui: Ui) {
 
 /// Menu chuột phải và thanh cuộn chỉ có bản tối qua ba hàm không có tên của `uxtheme.dll`. Nhiều app
 /// dùng chúng từ Windows 10 1903. Máy không có thì bỏ qua: menu sáng, app vẫn chạy.
-fn allow_dark(ui: Ui, dark: bool) {
+fn allow_dark(controls: &[HWND], dark: bool) {
     const ALLOW_WINDOW: usize = 133;
     const SET_APP_MODE: usize = 135;
     const FLUSH_MENUS: usize = 136;
@@ -155,19 +160,8 @@ fn allow_dark(ui: Ui, dark: bool) {
         let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
         let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
         set_mode(if dark { FORCE_DARK } else { FORCE_LIGHT });
-        for control in [
-            ui.window,
-            ui.back,
-            ui.forward,
-            ui.up,
-            ui.menu,
-            ui.address,
-            ui.filter,
-            ui.places,
-            ui.list,
-            header(ui),
-        ] {
-            allow(control, dark.into());
+        for control in controls {
+            allow(*control, dark.into());
         }
         flush();
     }
@@ -203,7 +197,21 @@ fn header(ui: Ui) -> HWND {
 
 fn apply(ui: Ui) {
     let dark = is_dark();
-    allow_dark(ui, dark);
+    allow_dark(
+        &[
+            ui.window,
+            ui.back,
+            ui.forward,
+            ui.up,
+            ui.menu,
+            ui.address,
+            ui.filter,
+            ui.places,
+            ui.list,
+            header(ui),
+        ],
+        dark,
+    );
     let none = PCWSTR::null();
     let pick = |in_dark: PCWSTR, in_light: PCWSTR| if dark { in_dark } else { in_light };
     let explorer = pick(w!("DarkMode_Explorer"), w!("Explorer"));

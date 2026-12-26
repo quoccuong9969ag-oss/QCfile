@@ -14,6 +14,8 @@ mod open;
 mod opening;
 mod places;
 mod search;
+mod shell_host;
+mod shell_menu;
 mod tabs;
 mod theme;
 mod worker;
@@ -110,6 +112,11 @@ pub enum Event {
         clipboard: u32,
     },
     Unfinished(Vec<own::Unfinished>),
+    /// Menu chuột phải đã đóng.
+    Menu {
+        run: u64,
+        answer: shell_menu::Answer,
+    },
 }
 
 pub struct App {
@@ -141,6 +148,7 @@ pub struct App {
     renaming: Option<(Target, String)>,
     stale: bool,
     search: search::Search,
+    menu: shell_menu::Asked,
 }
 
 thread_local! {
@@ -190,6 +198,14 @@ fn hand_over(path: Option<&Path>) -> bool {
 
 /// Mở cửa sổ chính và chạy tới khi người dùng đóng.
 pub fn run() -> Result<()> {
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|text| text == shell_menu::SWITCH)
+    {
+        // Lỗi thì cửa sổ chính tự dùng menu gọn, không cần báo.
+        let _ = shell_host::run();
+        return Ok(());
+    }
     let asked = env::args_os()
         .nth(1)
         // `"C:\"` trên dòng lệnh thành `C:"`: dấu \ cuối bị hiểu là để giữ dấu ngoặc kép.
@@ -252,6 +268,7 @@ pub fn run() -> Result<()> {
             renaming: None,
             stale: false,
             search: search::Search::default(),
+            menu: shell_menu::Asked::default(),
             settings,
         }));
         with(|app| app.first_show());
@@ -360,6 +377,7 @@ fn drain() {
             } => {
                 done(report, undo, redo, clipboard);
             }
+            Event::Menu { run, answer } => shell_menu::answered(run, &answer),
             Event::Unfinished(items) => actions::tell_unfinished(&items),
         }
     }

@@ -12,11 +12,12 @@ use windows::{
                 VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, EN_CHANGE, EN_KILLFOCUS, GetClientRect,
-                GetCursorPos, GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
-                MF_SEPARATOR, MF_STRING, MSG, PostMessageW, SetMenuDefaultItem, TPM_LEFTALIGN,
-                TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS,
-                TrackPopupMenu, WM_KEYDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_SYSKEYDOWN,
+                AppendMenuW, CreatePopupMenu, DeleteMenu, DestroyMenu, EN_CHANGE, EN_KILLFOCUS,
+                GetClientRect, GetCursorPos, GetMenuItemCount, GetParent, GetWindowRect, HMENU,
+                MF_BYPOSITION, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+                PostMessageW, SetMenuDefaultItem, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
+                TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, WM_KEYDOWN, WM_MBUTTONUP,
+                WM_MOUSEWHEEL, WM_SYSKEYDOWN,
             },
         },
     },
@@ -28,7 +29,9 @@ use crate::model::settings::IconSize;
 use super::{
     WM_ADDRESS_LEFT, actions, clipboard,
     controls::{ID_ADDRESS, ID_BANNER, ID_FILTER, Ui, send},
-    crumbs, list, notify, places, theme, with,
+    crumbs, list, notify, places,
+    shell_menu::{self, Shape},
+    theme, with,
 };
 
 macro_rules! commands {
@@ -53,7 +56,7 @@ commands! {
     Cut, Copy, Paste, Rename, Recycle, DeleteForever, Undo, Redo, NewFolder, Zip, Unzip,
     CopyPath, Properties, Pin, SelectAll, Stop,
     ShowHidden, Sandbox, PickSandbox, ShowJournal, ClearJournal, About,
-    OpenPlace, IconsSmall, IconsMedium, IconsLarge, IconsBigger, IconsSmaller,
+    OpenPlace, IconsSmall, IconsMedium, IconsLarge, IconsBigger, ShellMenu, IconsSmaller,
 }
 
 fn is_down(key: VIRTUAL_KEY) -> bool {
@@ -178,7 +181,7 @@ pub fn command_message(window: HWND, wparam: WPARAM) {
     }
 }
 
-struct Popup(HMENU);
+pub struct Popup(pub HMENU);
 
 impl Popup {
     fn new() -> Option<Self> {
@@ -217,6 +220,17 @@ impl Popup {
         self.show_as(window, at, TPM_LEFTALIGN)
     }
     fn show_as(&self, window: HWND, at: POINT, align: TRACK_POPUP_MENU_FLAGS) -> Option<Command> {
+        Command::from_id(self.track(window, at, align) as usize)
+    }
+    /// Mã của mục được chọn, 0 là không chọn.
+    pub fn show_id(&self, window: HWND, at: POINT) -> u32 {
+        self.track(window, at, TPM_LEFTALIGN)
+    }
+    fn len(&self) -> u32 {
+        // SAFETY: menu còn sống.
+        unsafe { GetMenuItemCount(Some(self.0)) }.max(0) as u32
+    }
+    fn track(&self, window: HWND, at: POINT, align: TRACK_POPUP_MENU_FLAGS) -> u32 {
         // SAFETY: menu và cửa sổ còn sống.
         let id = unsafe {
             TrackPopupMenu(
@@ -229,7 +243,7 @@ impl Popup {
                 None,
             )
         };
-        Command::from_id(id.0 as usize)
+        id.0 as u32
     }
 }
 
@@ -254,7 +268,7 @@ pub fn context(control: HWND, lparam: LPARAM) {
         }
     };
     if control == ui.list {
-        list_menu(ui, at);
+        shell_menu::open(ui, at, shape(ui));
     } else if control == ui.places {
         let index = if from_keyboard {
             places::chosen(ui)
@@ -291,33 +305,58 @@ fn keyboard_place(ui: Ui, control: HWND) -> POINT {
     at
 }
 
-fn list_menu(ui: Ui, at: POINT) {
-    let Some(menu) = Popup::new() else {
-        return;
-    };
+/// Đang bấm chuột phải vào cái gì.
+pub fn shape(ui: Ui) -> Shape {
     let chosen = list::selected(ui);
-    let one = chosen.len() == 1;
-    if chosen.is_empty() {
+    let mut flags = 0;
+    if is_down(VK_SHIFT) {
+        flags |= Shape::EXTENDED;
+    }
+    if !chosen.is_empty() {
+        flags |= Shape::ANY;
+    }
+    if let [(_, entry)] = &chosen[..] {
+        flags |= Shape::ONE;
+        if entry.is_dir() {
+            flags |= Shape::FOLDER;
+        } else if entry.extension() == "zip" {
+            flags |= Shape::ZIP;
+        }
+        if !entry.place().is_empty() {
+            flags |= Shape::DEEP;
+        }
+    }
+    Shape(flags)
+}
+
+/// Menu của danh sách và chỗ chèn các mục của Windows.
+pub fn list_popup(shape: Shape) -> Option<(Popup, u32)> {
+    let menu = Popup::new()?;
+    let place;
+    if !shape.has(Shape::ANY) {
         menu.add(Command::Paste, "Dán\tCtrl+V", clipboard::has_files());
         menu.add(Command::NewFolder, "Thư mục mới\tCtrl+Shift+N", true);
+        menu.line();
+        place = menu.len();
         menu.line();
         menu.add(Command::Pin, "Ghim thư mục này", true);
         menu.add(Command::CopyPath, "Chép đường dẫn", true);
         menu.add(Command::Refresh, "Đọc lại\tF5", true);
         menu.add(Command::Properties, "Thuộc tính", true);
     } else {
-        let is_dir = one && chosen[0].1.is_dir();
-        let is_zip = one && !is_dir && chosen[0].1.extension() == "zip";
+        let one = shape.has(Shape::ONE);
         menu.add(Command::Open, "Mở\tEnter", true);
-        if is_dir {
+        if shape.has(Shape::FOLDER) {
             menu.add(Command::OpenInTab, "Mở trong tab mới", true);
             menu.add(Command::Pin, "Ghim", true);
         } else {
             menu.add(Command::OpenWith, "Mở bằng...", one);
         }
-        if one && !chosen[0].1.place().is_empty() {
+        if shape.has(Shape::DEEP) {
             menu.add(Command::OpenPlace, "Mở thư mục chứa mục này", true);
         }
+        menu.line();
+        place = menu.len();
         menu.line();
         menu.add(Command::Cut, "Cắt\tCtrl+X", true);
         menu.add(Command::Copy, "Chép\tCtrl+C", true);
@@ -328,7 +367,7 @@ fn list_menu(ui: Ui, at: POINT) {
         );
         menu.line();
         menu.add(Command::Zip, "Nén thành ZIP", true);
-        if is_zip {
+        if shape.has(Shape::ZIP) {
             menu.add(Command::Unzip, "Giải nén ra thư mục mới", true);
         }
         menu.line();
@@ -336,10 +375,30 @@ fn list_menu(ui: Ui, at: POINT) {
         menu.add(Command::Recycle, "Xóa vào Thùng rác\tDelete", true);
         menu.line();
         menu.add(Command::CopyPath, "Chép đường dẫn", true);
-        menu.add(Command::Properties, "Thuộc tính\tAlt+Enter", one);
+        if one {
+            menu.add(Command::Properties, "Thuộc tính\tAlt+Enter", true);
+        }
+    }
+    Some((menu, place))
+}
+
+/// Việc xảy ra khi bấm đúp thì in đậm.
+pub fn set_default(menu: &Popup, shape: Shape) {
+    if shape.has(Shape::ANY) {
         // SAFETY: menu còn sống.
         let _ = unsafe { SetMenuDefaultItem(menu.0, Command::Open.id() as u32, 0) };
     }
+}
+
+/// Menu chỉ có các lệnh của QCfile.
+pub fn show_plain(ui: Ui, at: POINT, shape: Shape) {
+    let Some((menu, place)) = list_popup(shape) else {
+        return;
+    };
+    // Không có mục của Windows thì hai vạch ngăn đứng liền nhau.
+    // SAFETY: menu còn sống; `place` là vị trí của vạch thứ hai.
+    let _ = unsafe { DeleteMenu(menu.0, place, MF_BYPOSITION) };
+    set_default(&menu, shape);
     if let Some(command) = menu.show(ui.window, at) {
         actions::run(command);
     }
@@ -378,11 +437,14 @@ pub fn main_menu() {
             app.settings.show_hidden,
             app.settings.sandbox_on,
             app.settings.icons,
+            app.settings.shell_menu,
             app.undo.clone(),
             app.redo.clone(),
         )
     });
-    let (Some((ui, hidden, sandbox, icons, undo, redo)), Some(menu)) = (state, Popup::new()) else {
+    let (Some((ui, hidden, sandbox, icons, shell_menu, undo, redo)), Some(menu)) =
+        (state, Popup::new())
+    else {
         return;
     };
     let named = |verb: &str, what: &Option<String>, key: &str| {
@@ -413,6 +475,13 @@ pub fn main_menu() {
         }
         menu.add_menu("Cỡ icon (Ctrl + lăn chuột)", sizes);
     }
+    // Ở chế độ thử thì các mục của Windows tắt, vì chúng sửa được file ở mọi nơi.
+    menu.add_checked(
+        Command::ShellMenu,
+        "Chuột phải có mục của Windows",
+        !sandbox,
+        shell_menu && !sandbox,
+    );
     menu.add_checked(Command::Sandbox, "Chế độ thử", true, sandbox);
     menu.add(Command::PickSandbox, "Chọn thư mục thử...", sandbox);
     menu.line();
