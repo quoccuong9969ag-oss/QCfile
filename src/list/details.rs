@@ -22,10 +22,25 @@ use windows::{
     core::HSTRING,
 };
 
-use crate::{model::entry::More, win::take};
+use super::content::author;
+use crate::{
+    model::entry::{More, extension},
+    win::take,
+};
 
-/// Luồng gọi phải bật COM. File không có chi tiết nào thì các giá trị để trống.
+/// Luồng gọi phải bật COM, và không gọi với file còn trên đám mây. File không có chi tiết nào thì các giá trị để trống.
 pub fn read(path: &Path) -> More {
+    let mut more = stored(path);
+    if more.author.is_empty()
+        && let Some(author) = author(path, &extension(path.as_os_str()))
+    {
+        more.author = author;
+    }
+    more
+}
+
+/// Những gì Windows đọc được.
+fn stored(path: &Path) -> More {
     /// Độ dài được ghi bằng phần mười triệu giây.
     const SECOND: u64 = 10_000_000;
     let mut more = More::default();

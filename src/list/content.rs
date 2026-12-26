@@ -158,6 +158,21 @@ fn packed(file: impl Read + Seek, extension: &str) -> Option<String> {
     Some(out)
 }
 
+/// Người viết ghi trong file Word, Excel, PowerPoint đời mới. Máy không có Office thì Windows không
+/// đọc được thông tin này.
+pub fn author(path: &Path, extension: &str) -> Option<String> {
+    let is_office = [WORD, EXCEL, SLIDES].iter().any(|k| k.contains(&extension));
+    let file = is_office.then(|| File::open(verbatim(path)).ok())??;
+    let mut archive = ZipArchive::new(file).ok()?;
+    let mut xml = Vec::new();
+    let part = archive.by_name("docProps/core.xml").ok()?;
+    part.take(1 << 20).read_to_end(&mut xml).ok()?;
+    let xml = String::from_utf8_lossy(&xml);
+    let (_, rest) = xml.split_once("<dc:creator>")?;
+    let (name, _) = rest.split_once("</dc:creator>")?;
+    Some(decode::without_tags(name).trim().to_owned())
+}
+
 /// Trong Excel, ô chữ chỉ ghi số thứ tự của chữ (`t="s"`): bỏ các ô đó để không tìm nhầm số.
 fn own_values(sheet: &str) -> String {
     let mut cells = sheet.split("<c ");

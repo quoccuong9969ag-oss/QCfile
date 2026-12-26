@@ -113,27 +113,27 @@ fn in_bin(folder: &Path) -> Vec<Entry> {
 fn thung_rac() {
     let lab = Lab::new("thung-rac");
     let mut app = lab.engine(keep());
-    let first = lab.file(r"con\Hóa đơn.txt", "cũ");
-    lab.file(r"con\Bản vẽ\a.txt", "a");
-    let items = vec![target(&first), target(&lab.at(r"con\Bản vẽ"))];
+    let first = lab.file(r"sâu\Hóa đơn.txt", "cũ");
+    lab.file(r"sâu\Bản vẽ\a.txt", "a");
+    let items = vec![target(&first), target(&lab.at(r"sâu\Bản vẽ"))];
     ok(app.run(Job::Recycle(items)));
     let found = in_bin(&lab.0);
     let titles: Vec<_> = found.iter().map(Entry::title).collect();
     assert_eq!(titles, ["Bản vẽ", "Hóa đơn.txt"]);
     assert!(found[0].is_dir() && !found[1].is_dir());
-    assert_eq!(found[1].place(), lab.at("con").to_string_lossy());
+    assert_eq!(found[1].place(), lab.at("sâu").to_string_lossy());
     assert!(found.iter().all(|entry| entry.modified >= days().today));
     let paths: Vec<PathBuf> = found.iter().map(|e| PathBuf::from(&e.name)).collect();
     assert!(paths.iter().all(|path| bin::holds(path)));
 
     // Chỗ cũ đã có file cùng tên, và thư mục cũ đã mất: không đè, tạo lại thư mục.
-    lab.file(r"con\Hóa đơn.txt", "mới");
+    lab.file(r"sâu\Hóa đơn.txt", "mới");
     ok(app.run(Job::Restore(vec![paths[1].clone()])));
     assert_eq!(read(&first).as_deref(), Some("mới"));
-    assert_eq!(read(lab.at(r"con\Hóa đơn (2).txt")).as_deref(), Some("cũ"));
-    fs::remove_dir_all(lab.at("con")).unwrap();
+    assert_eq!(read(lab.at(r"sâu\Hóa đơn (2).txt")).as_deref(), Some("cũ"));
+    fs::remove_dir_all(lab.at("sâu")).unwrap();
     ok(app.run(Job::Restore(vec![paths[0].clone()])));
-    assert_eq!(read(lab.at(r"con\Bản vẽ\a.txt")).as_deref(), Some("a"));
+    assert_eq!(read(lab.at(r"sâu\Bản vẽ\a.txt")).as_deref(), Some("a"));
     assert!(in_bin(&lab.0).is_empty());
     let report = app.run(Job::Restore(paths));
     assert_eq!(report.problems.len(), 1, "mục không còn thì phải báo");
@@ -200,23 +200,23 @@ fn tim_trong_noi_dung() {
         ..Find::default()
     };
     lab.file("ngay-day.txt", "Tiền điện tháng Ba");
-    lab.file(r"con\ghi chú.txt", "Tổng tiền điện là 500.000");
-    lab.file(r"con\khac.txt", "không có gì");
+    lab.file(r"sâu\ghi chú.txt", "Tổng tiền điện là 500.000");
+    lab.file(r"sâu\khac.txt", "không có gì");
     let wide: Vec<u8> = "\u{FEFF}TIỀN ĐIỆN"
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    fs::write(lab.at(r"con\rong.txt"), wide).unwrap();
+    fs::write(lab.at(r"sâu\rong.txt"), wide).unwrap();
     // Word hay cắt một câu thành nhiều đoạn chữ.
     pack(
-        &lab.at(r"con\thư.docx"),
+        &lab.at(r"sâu\thư.docx"),
         &[(
             "word/document.xml",
             "<w:p><w:r><w:t>Tiền đi</w:t></w:r><w:r><w:t>ện</w:t></w:r></w:p>",
         )],
     );
     pack(
-        &lab.at(r"con\bảng.xlsx"),
+        &lab.at(r"sâu\bảng.xlsx"),
         &[
             (
                 "xl/sharedStrings.xml",
@@ -229,23 +229,23 @@ fn tim_trong_noi_dung() {
         ],
     );
     fs::write(
-        lab.at(r"con\cu.rtf"),
+        lab.at(r"sâu\cu.rtf"),
         r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0 tien dien cu\par}",
     )
     .unwrap();
-    fs::write(lab.at(r"con\in.pdf"), pdf("tien dien in")).unwrap();
+    fs::write(lab.at(r"sâu\in.pdf"), pdf("tien dien in")).unwrap();
     for name in ["cu.rtf", "in.pdf"] {
         let extension = &name[name.len() - 3..];
-        let text = content::text(&lab.at("con").join(name), extension, 1 << 20);
+        let text = content::text(&lab.at("sâu").join(name), extension, 1 << 20);
         println!("CKT | chữ trong {name}: {text:?}");
     }
     let (deep, inside) = found(&lab.0, "tien dien", content);
     assert_eq!(inside, ["ngay-day.txt"]);
     for name in ["ghi chú.txt", "rong.txt", "thư.docx", "bảng.xlsx", "cu.rtf"] {
-        assert!(deep.contains(&format!(r"con\{name}")), "{name}: {deep:?}");
+        assert!(deep.contains(&format!(r"sâu\{name}")), "{name}: {deep:?}");
     }
-    assert!(!deep.contains(&r"con\khac.txt".to_owned()));
-    assert_eq!(found(&lab.0, "735000", content).0, [r"con\bảng.xlsx"]);
+    assert!(!deep.contains(&r"sâu\khac.txt".to_owned()));
+    assert_eq!(found(&lab.0, "735000", content).0, [r"sâu\bảng.xlsx"]);
     // Không bật tìm nội dung thì chỉ xem tên.
     assert!(found(&lab.0, "tien dien", Find::default()).0.is_empty());
 }
@@ -287,11 +287,11 @@ fn tim_theo_ngay_co_loai() {
         ("cu.pdf", 10, year * 2),
         ("moi.pdf", 2 << 20, Duration::ZERO),
     ] {
-        let path = lab.file(&format!(r"con\{name}"), &"a".repeat(size));
+        let path = lab.file(&format!(r"sâu\{name}"), &"a".repeat(size));
         let file = fs::File::options().write(true).open(path).unwrap();
         file.set_modified(SystemTime::now() - age).unwrap();
     }
-    lab.file(r"con\ảnh.jpg", "a");
+    lab.file(r"sâu\ảnh.jpg", "a");
     let find = |when, big, kind| {
         let find = Find {
             when,
@@ -301,11 +301,11 @@ fn tim_theo_ngay_co_loai() {
         };
         found(&lab.0, "", find).0
     };
-    assert_eq!(find(Some(When::Older), None, None), [r"con\cu.pdf"]);
+    assert_eq!(find(Some(When::Older), None, None), [r"sâu\cu.pdf"]);
     let new = find(Some(When::Today), None, Some(Type::Document));
-    assert_eq!(new, [r"con\moi.pdf"]);
-    assert_eq!(find(None, Some(Big::Medium), None), [r"con\moi.pdf"]);
-    assert_eq!(find(None, None, Some(Type::Picture)), [r"con\ảnh.jpg"]);
+    assert_eq!(new, [r"sâu\moi.pdf"]);
+    assert_eq!(find(None, Some(Big::Medium), None), [r"sâu\moi.pdf"]);
+    assert_eq!(find(None, None, Some(Type::Picture)), [r"sâu\ảnh.jpg"]);
 
     // Chia nhóm theo ngày sửa, bằng ngày giờ thật của máy.
     let view = View {
@@ -313,7 +313,7 @@ fn tim_theo_ngay_co_loai() {
         days: days(),
         ..View::default()
     };
-    let entries = qcfile::list::read(&lab.at("con")).unwrap();
+    let entries = qcfile::list::read(&lab.at("sâu")).unwrap();
     let headings = arrange(&entries, &view).1;
     assert_eq!(headings, ["Lâu hơn nữa", "Hôm nay"]);
 }
