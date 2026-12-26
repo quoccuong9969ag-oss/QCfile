@@ -254,7 +254,7 @@ So theo từng phần của đường dẫn thật, không so chuỗi (`C:\Windo
 | Hai tên giống hệt mắt nhìn (chữ dựng sẵn và chữ tổ hợp, thường gặp ở file từ máy Mac) | Coi là hai file khác nhau; chỉ gộp khi lọc |
 | Đổi nhầm đuôi file | F2 chỉ bôi đen phần tên; đổi đuôi thì hỏi |
 | App tắt giữa chừng | Việc của Windows đã xong mục nào giữ mục đó; nhật ký cho biết dừng ở đâu |
-| Phần mềm khác cài thêm vào Windows làm app sập | Chưa nạp menu chuột phải của Windows ở 1.0 |
+| Phần mềm khác cài thêm vào Windows làm app sập | Menu chuột phải của Windows chạy ở tiến trình riêng (từ 1.3) |
 
 ## B6. Từng thao tác
 
@@ -488,6 +488,7 @@ Chạy ngày 25/12/2026 trên máy ảo `windows-latest` của GitHub (Windows S
 
 ## B16. Khác với kế hoạch và phần chưa làm
 
+- 1.3 thêm menu chuột phải của Windows, theo yêu cầu của chủ dự án. Menu chạy ở tiến trình riêng (`src/ui/shell_host.rs`), mỗi lần bấm một tiến trình; quá 5 giây chưa hiện hoặc sập thì dùng menu gọn. Các mục mở, cắt, chép, dán, xóa, đổi tên của Windows bị bỏ và thay bằng lệnh của QCfile. Quy tắc B5.1 số 1 chỉ áp dụng cho QCfile: mục khác do Windows hay phần mềm khác tự làm, không có nhật ký và hoàn tác.
 - 1.2 thêm tìm trong thư mục con và cỡ icon, theo yêu cầu của chủ dự án. Kết quả tìm là dòng có tên kèm đường đi từ thư mục đang xem; thao tác vẫn chốt theo đường dẫn đầy đủ. Chọn cả thư mục lẫn mục bên trong nó thì chỉ tính thư mục. Hai mục cùng tên ở hai chỗ thì không nén chung. Tìm lại sau mỗi thao tác của app và khi bấm F5; app khác đổi file ở thư mục con thì kết quả không tự cập nhật.
 - 1.1 làm giao diện sáng/tối theo Windows và ẩn mục hệ thống trước kéo thả, theo yêu cầu của chủ dự án. Mục vừa ẩn vừa hệ thống không bao giờ hiện trong danh sách; chép, chuyển, xóa cả thư mục thì vẫn tính đủ các mục đó. Menu và thanh cuộn tối dùng ba hàm không có tài liệu của `uxtheme.dll` (số 133, 135, 136), chỉ gọi từ bản Windows 18362; `TaskDialog` vẫn sáng.
 - 1.0: nâng từ 0.x thì giữ chế độ thử như người dùng đang đặt; cài mới thì tắt sẵn. File cài đặt hỏng thì bật.

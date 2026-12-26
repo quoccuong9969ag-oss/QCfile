@@ -42,6 +42,8 @@ pub struct Settings {
     pub maximized: bool,
     pub columns: [i32; 4],
     pub icons: IconSize,
+    /// Menu chuột phải có cả mục của Windows và phần mềm khác.
+    pub shell_menu: bool,
 }
 
 impl Default for Settings {
@@ -58,6 +60,7 @@ impl Default for Settings {
             maximized: false,
             columns: [360, 130, 90, 90],
             icons: IconSize::Small,
+            shell_menu: true,
         }
     }
 }
@@ -94,6 +97,7 @@ impl Settings {
                         settings.icons = IconSize::ALL[at];
                     }
                 }
+                "menu-windows" => settings.shell_menu = yes,
                 "phong-to" => settings.maximized = yes,
                 "cua-so" => settings.window = numbers(value).filter(|w| w[2] > 0 && w[3] > 0),
                 "cot" => {
@@ -134,6 +138,7 @@ impl Settings {
         line("phong-to", yes(self.maximized));
         line("cot", &list(self.columns));
         line("co-icon", IconSize::NAMES[self.icons as usize]);
+        line("menu-windows", yes(self.shell_menu));
         out
     }
 }
@@ -164,6 +169,7 @@ mod tests {
             maximized: true,
             columns: [100, 200, 300, 400],
             icons: IconSize::Large,
+            shell_menu: false,
         };
         assert_eq!(Settings::parse(&settings.text()), settings);
     }

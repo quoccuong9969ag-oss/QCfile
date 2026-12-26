@@ -1,5 +1,12 @@
 # Nhật ký thay đổi
 
+## 1.3.0
+
+- Menu chuột phải có thêm các mục của Windows và của phần mềm khác như trong Explorer: 7-Zip, Open with, Send to, Share, Create shortcut, New... Các mục này giữ nguyên tên theo ngôn ngữ của Windows. Giữ Shift khi bấm chuột phải để hiện thêm mục ít dùng.
+- Mở, cắt, chép, dán, đổi tên, xóa trong menu vẫn do QCfile làm, nên vẫn có chống mất file và Ctrl+Z. Việc do mục của Windows hay phần mềm khác làm thì Ctrl+Z của QCfile không hoàn tác được.
+- Menu này chạy riêng: phần mềm khác làm menu treo hay sập thì QCfile vẫn chạy và dùng menu gọn.
+- Tắt được ở Menu > Chuột phải có mục của Windows. Ở chế độ thử, hoặc khi chọn file ở nhiều thư mục khác nhau từ kết quả tìm, chỉ có menu gọn.
+
 ## 1.2.1
 
 - Sửa lỗi mở app khi cửa sổ đang phóng to: nội dung chỉ nằm ở góc trên bên trái, phần còn lại trống.

@@ -161,6 +161,9 @@ pub fn run(command: Command) {
         }
         Command::SelectAll => list::select_all(ui),
         Command::Stop => stop(ui),
+        Command::ShellMenu => {
+            with(|app| app.settings.shell_menu = !app.settings.shell_menu);
+        }
         Command::ShowHidden => {
             with(|app| {
                 app.settings.show_hidden = !app.settings.show_hidden;
