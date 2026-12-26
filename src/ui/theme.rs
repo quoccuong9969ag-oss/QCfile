@@ -11,9 +11,10 @@ use windows::{
             Gdi::{
                 BeginPaint, COLOR_WINDOW, COLOR_WINDOWTEXT, DC_BRUSH, DRAW_TEXT_FORMAT, DT_CENTER,
                 DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-                DrawTextW, EndPaint, FillRect, GetStockObject, GetSysColor, HBRUSH, HDC, HGDIOBJ,
-                PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow,
-                SelectObject, SetBkColor, SetBkMode, SetDCBrushColor, SetTextColor, TRANSPARENT,
+                DrawTextW, EndPaint, FillRect, GetDC, GetStockObject, GetSysColor, HBRUSH, HDC,
+                HGDIOBJ, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME,
+                RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetBkMode,
+                SetDCBrushColor, SetTextColor, TRANSPARENT,
             },
         },
         System::{
@@ -25,12 +26,13 @@ use windows::{
             Controls::{
                 CDDS_ITEMPREPAINT, CDDS_POSTPAINT, CDDS_PREPAINT, CDIS_DISABLED, CDIS_FOCUS,
                 CDIS_HOT, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYPOSTPAINT,
-                CDRF_SKIPDEFAULT, HDF_JUSTIFYMASK, HDF_RIGHT, HDF_SORTDOWN, HDF_SORTUP, HDI_FORMAT,
-                HDI_TEXT, HDITEMW, HDM_GETITEMCOUNT, HDM_GETITEMRECT, HDM_GETITEMW, LVM_GETHEADER,
-                LVM_SETBKCOLOR, LVM_SETTEXTBKCOLOR, LVM_SETTEXTCOLOR, NM_CUSTOMDRAW, NMCUSTOMDRAW,
-                NMCUSTOMDRAW_DRAW_STATE_FLAGS, NMHDR, SB_GETRECT, SB_GETTEXTW, SetWindowTheme,
-                TB_GETBUTTONTEXTW, TCIF_TEXT, TCITEMW, TCM_GETCURSEL, TCM_GETITEMCOUNT,
-                TCM_GETITEMRECT, TCM_GETITEMW, TVM_SETBKCOLOR, TVM_SETTEXTCOLOR,
+                CDRF_SKIPDEFAULT, EM_GETRECT, EM_SETCUEBANNER, HDF_JUSTIFYMASK, HDF_RIGHT,
+                HDF_SORTDOWN, HDF_SORTUP, HDI_FORMAT, HDI_TEXT, HDITEMW, HDM_GETITEMCOUNT,
+                HDM_GETITEMRECT, HDM_GETITEMW, LVM_GETHEADER, LVM_SETBKCOLOR, LVM_SETTEXTBKCOLOR,
+                LVM_SETTEXTCOLOR, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMCUSTOMDRAW_DRAW_STATE_FLAGS,
+                NMHDR, SB_GETRECT, SB_GETTEXTW, SetWindowTheme, TB_GETBUTTONTEXTW, TCIF_TEXT,
+                TCITEMW, TCM_GETCURSEL, TCM_GETITEMCOUNT, TCM_GETITEMRECT, TCM_GETITEMW,
+                TVM_SETBKCOLOR, TVM_SETTEXTCOLOR,
             },
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
@@ -44,7 +46,7 @@ use windows::{
     core::{BOOL, PCSTR, PCWSTR, PWSTR, w},
 };
 
-use super::controls::{ID_LIST, ID_STATUS, ID_TABS, Ui, send, text_of};
+use super::controls::{ID_FILTER, ID_LIST, ID_STATUS, ID_TABS, Ui, send, text_of};
 
 const fn gray(level: u32) -> COLORREF {
     COLORREF(level << 16 | level << 8 | level)
@@ -59,6 +61,9 @@ const TEXT: COLORREF = gray(0xF0);
 const FAINT: COLORREF = gray(0xB4);
 /// Dải chế độ thử, màu viết theo thứ tự xanh dương, xanh lá, đỏ.
 pub const BANNER: COLORREF = COLORREF(0x0000_3C56);
+
+/// Lời gợi ý trong ô lọc khi chưa gõ gì.
+pub const FILTER_HINT: PCWSTR = w!("Lọc trong thư mục này");
 
 thread_local! {
     static DARK: Cell<bool> = const { Cell::new(false) };
@@ -102,6 +107,7 @@ pub fn start(ui: Ui) {
     for (control, id) in [
         (ui.tabs, ID_TABS),
         (ui.status, ID_STATUS),
+        (ui.filter, ID_FILTER),
         (ui.list, ID_LIST),
     ] {
         // SAFETY: control của luồng này; hàm vẽ là hàm tĩnh, không cần dữ liệu kèm theo.
@@ -251,6 +257,9 @@ fn apply(ui: Ui) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
+        // Windows vẽ lời gợi ý màu xám đậm, khó đọc trên nền tối: lúc tối app tự vẽ.
+        let hint = pick(w!(""), FILTER_HINT);
+        send(ui.filter, EM_SETCUEBANNER, 1, hint.0 as isize);
         send(ui.list, LVM_SETBKCOLOR, 0, field.0 as isize);
         send(ui.list, LVM_SETTEXTBKCOLOR, 0, field.0 as isize);
         send(ui.list, LVM_SETTEXTCOLOR, 0, text.0 as isize);
@@ -372,6 +381,11 @@ extern "system" fn paint_control(
             return DefSubclassProc(window, message, wparam, lparam);
         }
         match message {
+            WM_PAINT if id == ID_FILTER => {
+                let result = DefSubclassProc(window, message, wparam, lparam);
+                draw_hint(window);
+                result
+            }
             WM_PAINT if id != ID_LIST => {
                 let mut paint = PAINTSTRUCT::default();
                 let dc = BeginPaint(window, &mut paint);
@@ -386,7 +400,7 @@ extern "system" fn paint_control(
                 let _ = EndPaint(window, &paint);
                 LRESULT(0)
             }
-            WM_ERASEBKGND if id != ID_LIST => LRESULT(1),
+            WM_ERASEBKGND if matches!(id, ID_TABS | ID_STATUS) => LRESULT(1),
             // Ô đổi tên tại chỗ.
             WM_CTLCOLOREDIT if id == ID_LIST => LRESULT(input_color(wparam)),
             WM_NOTIFY if id == ID_LIST && (*(lparam.0 as *const NMHDR)).code == NM_CUSTOMDRAW => {
@@ -495,6 +509,37 @@ pub fn draw_button(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
     let color = if is(CDIS_DISABLED) { gray(0x78) } else { TEXT };
     write(info.hdc, &label, area, color, DT_CENTER);
     Some(CDRF_SKIPDEFAULT as isize)
+}
+
+/// Chữ trong ô lọc đổi: vẽ lại để lời gợi ý hiện ra hay mất đi.
+pub fn hint_changed(ui: Ui) {
+    if is_dark() {
+        // SAFETY: control còn sống.
+        let _ = unsafe { InvalidateRect(Some(ui.filter), None, true) };
+    }
+}
+
+fn draw_hint(window: HWND) {
+    if !text_of(window).is_empty() {
+        return;
+    }
+    let mut area = RECT::default();
+    send(window, EM_GETRECT, 0, &raw mut area as isize);
+    let font = send(window, WM_GETFONT, 0, 0);
+    // SAFETY: DC trả lại ngay sau khi vẽ; phông do control giữ.
+    unsafe {
+        let dc = GetDC(Some(window));
+        let old = SelectObject(dc, HGDIOBJ(font as *mut _));
+        write(
+            dc,
+            FILTER_HINT.as_wide(),
+            area,
+            FAINT,
+            DT_LEFT | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+        ReleaseDC(Some(window), dc);
+    }
 }
 
 fn draw_tabs(window: HWND, dc: HDC) {

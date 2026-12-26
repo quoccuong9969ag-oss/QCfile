@@ -258,12 +258,7 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
         let _ = SetWindowTheme(ui.list, w!("Explorer"), None);
         let _ = SetWindowTheme(ui.places, w!("Explorer"), None);
     }
-    send(
-        ui.filter,
-        EM_SETCUEBANNER,
-        1,
-        w!("Lọc trong thư mục này").0 as isize,
-    );
+    send(ui.filter, EM_SETCUEBANNER, 1, theme::FILTER_HINT.0 as isize);
     let style = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
     send(
         ui.list,

@@ -271,6 +271,11 @@ try {
             [Win]::GetWindowRect($part.Value, [ref]$area) | Out-Null
             $back, $far = Measure-Area $image ($area.Left - $frame.Left) ($area.Top - $frame.Top) ($area.Right - $frame.Left) ($area.Bottom - $frame.Top)
             "ĐO | $Name, $($part.Key): nền $back, chữ $far" | Out-Host
+            if ($part.Key -eq "ô lọc") {
+                $edge = 0..3 | ForEach-Object { [int]($image.GetPixel($area.Left - $frame.Left + $_, $area.Top - $frame.Top + 10).GetBrightness() * 255) }
+                "ĐO | $Name, viền ô lọc: $edge" | Out-Host
+                if ($Dark -and ($edge | Measure-Object -Maximum).Maximum -gt 190) { $bad += "viền ô lọc" }
+            }
             # Nút lùi đang mờ vì chưa đi đâu.
             $least = if ($part.Key -eq "nút lùi") { 30 } else { 60 }
             if (($back -lt 110) -ne $Dark -or [Math]::Abs($far - $back) -lt $least) { $bad += $part.Key }
