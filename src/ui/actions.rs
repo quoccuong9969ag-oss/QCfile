@@ -1,23 +1,27 @@
 //! Các lệnh của người dùng. Hộp thoại và menu luôn mở khi không mượn `APP`.
 
-use std::{env, path::PathBuf, process::Command as Process};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command as Process,
+};
 
 use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::GetFocus};
 
 use super::{
-    App,
+    App, batch,
     controls::{Ui, send, text_of},
-    dialogs, list,
+    dialogs, list, look,
     menus::{self, Command},
     open::How,
-    sandbox, with,
+    preview, sandbox, with,
 };
 use super::{
     notify::cancel_edit,
     opening::{copy, copy_path, go_to_address, open_one, open_selected, paste},
 };
 use crate::{
-    model::{rules::outermost, settings::IconSize},
+    model::{place, rules::outermost, settings::IconSize, view::Find},
     ops::{Job, Target, own},
     win::explain_io,
 };
@@ -31,6 +35,10 @@ pub fn run(command: Command) {
         return;
     };
     cancel_edit(ui);
+    if let Some(reason) = with(|app| refusal(&app.folder(), command)).flatten() {
+        with(|app| app.say(reason));
+        return;
+    }
     match command {
         Command::Back => _ = with(|app| app.step(true)),
         Command::Forward => _ = with(|app| app.step(false)),
@@ -74,6 +82,25 @@ pub fn run(command: Command) {
         Command::IconsSmall => set_icons(IconSize::Small),
         Command::IconsMedium => set_icons(IconSize::Medium),
         Command::IconsLarge => set_icons(IconSize::Large),
+        Command::IconsGrid => set_icons(IconSize::Grid),
+        Command::IconsBigGrid => set_icons(IconSize::BigGrid),
+        Command::FindMenu => look::find_menu(),
+        Command::Preview => preview::toggle(),
+        Command::Restore => {
+            let paths = binned(ui);
+            if !paths.is_empty() {
+                with(|app| app.submit(Job::Restore(paths), 0));
+            }
+        }
+        Command::EmptyBin => _ = with(|app| app.submit(Job::EmptyBin, 0)),
+        Command::Recycle | Command::DeleteForever
+            if with(|app| place::is_bin(&app.folder())) == Some(true) =>
+        {
+            let paths = binned(ui);
+            if !paths.is_empty() {
+                with(|app| app.submit(Job::EraseBinned(paths), 0));
+            }
+        }
         Command::IconsBigger | Command::IconsSmaller => {
             let size = with(|app| app.settings.icons.step(command == Command::IconsBigger));
             if let Some(size) = size {
@@ -93,7 +120,11 @@ pub fn run(command: Command) {
         Command::Paste => paste(ui),
         Command::Rename => {
             if can_edit(ui) {
-                list::edit_focused(ui);
+                match &targets(ui)[..] {
+                    [] => {}
+                    [_] => list::edit_focused(ui),
+                    many => batch::open(ui, many),
+                }
             }
         }
         Command::Recycle | Command::DeleteForever => {
@@ -155,7 +186,7 @@ pub fn run(command: Command) {
                 [(target, entry)] if entry.is_dir() => Some(target.path.clone()),
                 _ => with(|app| app.folder()),
             };
-            if let Some(path) = path {
+            if let Some(path) = path.filter(|path| !place::is_virtual(path)) {
                 with(|app| app.pin(&path, true));
             }
         }
@@ -169,6 +200,7 @@ pub fn run(command: Command) {
                 app.settings.show_hidden = !app.settings.show_hidden;
                 list::rearrange(app.ui, &app.view());
                 app.update_search();
+                app.rebuild_places();
             });
         }
         Command::Sandbox => toggle_sandbox(ui),
@@ -199,11 +231,50 @@ pub fn run(command: Command) {
     }
 }
 
+/// Lý do một lệnh không dùng được trong This PC hay Thùng rác.
+fn refusal(folder: &Path, command: Command) -> Option<&'static str> {
+    use Command::{
+        Copy, Cut, DeleteForever, NewFolder, OpenInTab, OpenWith, Paste, Pin, Recycle, Rename,
+        Unzip, Zip,
+    };
+    if place::is_computer(folder) {
+        let edits = [
+            Copy,
+            Cut,
+            DeleteForever,
+            NewFolder,
+            OpenWith,
+            Paste,
+            Recycle,
+            Rename,
+            Unzip,
+            Zip,
+        ];
+        return edits
+            .contains(&command)
+            .then_some("This PC chỉ để xem các ổ đĩa. Hãy mở một ổ rồi làm trong đó.");
+    }
+    let edits = [
+        Copy, Cut, NewFolder, OpenInTab, OpenWith, Paste, Pin, Rename, Unzip, Zip,
+    ];
+    (place::is_bin(folder) && edits.contains(&command))
+        .then_some("Trong Thùng rác chỉ khôi phục, xóa hẳn hoặc dọn sạch được.")
+}
+
+/// Chỗ thật trên ổ đĩa của các mục đang chọn trong Thùng rác.
+fn binned(ui: Ui) -> Vec<PathBuf> {
+    let is_bin = place::is_bin(&list::folder());
+    let chosen = list::selected(ui).into_iter().filter(|_| is_bin);
+    chosen.map(|(target, _)| target.path).collect()
+}
+
 fn set_icons(size: IconSize) {
     with(|app| {
         if app.settings.icons != size {
             app.settings.icons = size;
             app.ui.set_icons(size);
+            // Dạng lưới không có dòng tiêu đề của nhóm.
+            list::rearrange(app.ui, &app.view());
         }
     });
 }
@@ -332,9 +403,10 @@ pub fn stop(ui: Ui) {
         if app.busy > 0 {
             app.worker.stop();
             app.say("Đang dừng...");
-        } else if !app.tab().filter.is_empty() {
-            app.tabs[app.active].filter.clear();
+        } else if !app.tab().filter.is_empty() || app.tab().find != Find::default() {
+            app.tabs[app.active].clear_filter();
             app.ui.set_filter("");
+            app.ui.show_finding(false);
             app.message.clear();
             list::rearrange(app.ui, &app.view());
             app.update_search();
@@ -350,6 +422,7 @@ pub fn filter_changed() {
         let text = text_of(app.ui.filter);
         if text != app.tab().filter {
             app.tabs[app.active].filter = text;
+            list::forget_text();
             list::rearrange(app.ui, &app.view());
             app.update_search();
         }

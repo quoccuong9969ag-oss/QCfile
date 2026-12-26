@@ -259,7 +259,7 @@ fn step_back<A: Ask>(engine: &mut Engine<A>, step: &Step) -> Result<Step, String
 }
 
 /// Thư mục và tên của chỗ cũ, sau khi hỏi luật.
-fn place<A: Ask>(engine: &Engine<A>, path: &Path) -> Result<(PathBuf, String), String> {
+pub(super) fn place<A: Ask>(engine: &Engine<A>, path: &Path) -> Result<(PathBuf, String), String> {
     let parent = path.parent().ok_or("không rõ chỗ cũ")?;
     let folder = gate::create_in(&engine.rules, parent)
         .map_err(|reason| format!("không về được thư mục cũ ({reason})"))?;

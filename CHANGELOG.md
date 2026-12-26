@@ -1,5 +1,17 @@
 # Nhật ký thay đổi
 
+## 1.5.0
+
+- Kiểu xem lưới có hình thu nhỏ của ảnh, video và tài liệu, hai cỡ: Menu > Kiểu xem, hoặc Ctrl + lăn chuột.
+- Khung xem trước bên phải: ảnh, chữ, và Word, Excel, PDF... nếu máy có phần mềm hỗ trợ. Bật tắt bằng Alt+P. File tải từ mạng về chỉ hiện chữ bên trong, để an toàn.
+- Cột trái bung được cây thư mục con. Kéo khe giữa các phần để đổi độ rộng.
+- This PC và Thùng rác mở ngay trong app. Trong Thùng rác: khôi phục về chỗ cũ (trùng tên thì thêm số, không ghi đè), xóa hẳn, dọn sạch; hai việc sau luôn hỏi lại. Kéo file vào Thùng rác ở cột trái là xóa.
+- Đổi tên nhiều mục cùng lúc: chọn nhiều mục rồi bấm F2. Thay chữ, đánh số, thêm chữ đầu hoặc cuối, chữ thường, chữ hoa, bỏ dấu. Thấy trước mọi tên mới; một lần Ctrl+Z trả lại hết.
+- Thêm cột ngày tạo, tác giả, ngang x dọc, độ dài: bấm chuột phải vào đầu cột. Chia nhóm theo tên, ngày, loại, cỡ...: Menu > Chia nhóm theo.
+- Nút Lọc cạnh ô tìm: tìm cả trong nội dung file (chữ, Word, Excel, PowerPoint, PDF), theo loại, ngày sửa, cỡ.
+
+Chưa có: tìm chữ trong ảnh hay PDF là bản quét, và trong file có mật khẩu. File chữ lớn hơn 64 MB thì không tìm bên trong.
+
 ## 1.4.0
 
 - Kéo thả file và thư mục, kéo được nhiều mục một lúc:

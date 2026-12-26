@@ -25,6 +25,15 @@ pub struct Allowed {
 }
 
 impl Allowed {
+    /// Nơi chỉ nhận chuyển vào, như Thùng rác.
+    pub fn only_move(can_move: bool) -> Self {
+        Self {
+            can_copy: false,
+            can_move,
+            is_home: false,
+        }
+    }
+
     /// Thả vào chính mục đang kéo, hoặc vào trong nó, thì không làm gì được. Thả vào đúng chỗ đang ở
     /// thì chỉ chép được, không có gì để chuyển. `source_copies`, `source_moves`: app đang kéo cho
     /// làm gì.

@@ -236,6 +236,18 @@ try {
     Undo
     Wait-For "Ctrl+Z trả file về Explorer" { Has (Join-Path $window "e1-ten-du-dai-de-nhan-chuot-vao.txt") "tu explorer" }
 
+    # Thùng rác là dòng cuối của cột trái.
+    $bin = [IntPtr]::Zero
+    $next = [Kt]::Send($tree, 0x110A, [IntPtr]0, [IntPtr]0)
+    while ($next -ne [IntPtr]::Zero) { $bin = $next; $next = [Kt]::Send($tree, 0x110A, [IntPtr]1, $bin) }
+    [Kt]::Send($tree, 0x1114, [IntPtr]0, $bin) | Out-Null
+    [Kt]::SetForegroundWindow($script:main) | Out-Null
+    $thrown = Join-Path $second "a4 (2).txt"
+    Drag (Row "a4 (2).txt") ([Kt]::Middle($tree, 0x1104, 1, [long]$bin)) -Picture "keo-vao-thung-rac.png"
+    Wait-For "kéo vào Thùng rác ở cột trái" { -not (Test-Path $thrown) }
+    Undo
+    Wait-For "Ctrl+Z lấy lại từ Thùng rác" { Has $thrown "noi dung a4" }
+
     $script:app.CloseMainWindow() | Out-Null
     if (-not $script:app.WaitForExit(8000)) { throw "Đóng cửa sổ mà app không thoát" }
     if ($script:app.ExitCode -ne 0) { throw "Mã thoát $($script:app.ExitCode)" }

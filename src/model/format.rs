@@ -34,6 +34,16 @@ pub fn size(bytes: u64) -> String {
     format!("{} {}", text.trim_end_matches(",0"), UNITS[unit])
 }
 
+/// `3725` giây thành `1:02:05`.
+pub fn length(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,6 +57,7 @@ mod tests {
         assert_eq!(size(1024), "1 KB");
         assert_eq!(size(1_300_000), "1,2 MB");
         assert_eq!(size(1_048_575), "1 MB");
+        assert_eq!((&*length(65), &*length(3725)), ("1:05", "1:02:05"));
         assert_eq!(size(44_023_414_784), "41 GB");
     }
 }

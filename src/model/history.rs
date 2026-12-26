@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::view::Find;
+
 const LIMIT: usize = 100;
 
 #[derive(Clone, Debug)]
@@ -10,6 +12,7 @@ pub struct Tab {
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     pub filter: String,
+    pub find: Find,
 }
 
 impl Tab {
@@ -19,6 +22,7 @@ impl Tab {
             back: Vec::new(),
             forward: Vec::new(),
             filter: String::new(),
+            find: Find::default(),
         }
     }
     pub fn path(&self) -> &Path {
@@ -33,41 +37,30 @@ impl Tab {
             self.back.remove(0);
         }
         self.forward.clear();
-        self.filter.clear();
+        self.clear_filter();
     }
     /// Đổi thư mục mà không ghi vào lịch sử, khi thư mục cũ đã bị xóa.
     pub fn replace(&mut self, path: PathBuf) {
         self.path = path;
+        self.clear_filter();
+    }
+    pub fn clear_filter(&mut self) {
         self.filter.clear();
+        self.find = Find::default();
     }
     pub fn go_back(&mut self) -> bool {
-        Self::step(
-            &mut self.path,
-            &mut self.back,
-            &mut self.forward,
-            &mut self.filter,
-        )
+        let stepped = step(&mut self.path, &mut self.back, &mut self.forward);
+        if stepped {
+            self.clear_filter();
+        }
+        stepped
     }
     pub fn go_forward(&mut self) -> bool {
-        Self::step(
-            &mut self.path,
-            &mut self.forward,
-            &mut self.back,
-            &mut self.filter,
-        )
-    }
-    fn step(
-        path: &mut PathBuf,
-        from: &mut Vec<PathBuf>,
-        to: &mut Vec<PathBuf>,
-        filter: &mut String,
-    ) -> bool {
-        let Some(next) = from.pop() else {
-            return false;
-        };
-        to.push(std::mem::replace(path, next));
-        filter.clear();
-        true
+        let stepped = step(&mut self.path, &mut self.forward, &mut self.back);
+        if stepped {
+            self.clear_filter();
+        }
+        stepped
     }
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
@@ -75,6 +68,14 @@ impl Tab {
     pub fn can_go_forward(&self) -> bool {
         !self.forward.is_empty()
     }
+}
+
+fn step(path: &mut PathBuf, from: &mut Vec<PathBuf>, to: &mut Vec<PathBuf>) -> bool {
+    let Some(next) = from.pop() else {
+        return false;
+    };
+    to.push(std::mem::replace(path, next));
+    true
 }
 
 #[cfg(test)]

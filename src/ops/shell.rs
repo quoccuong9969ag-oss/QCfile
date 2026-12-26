@@ -16,7 +16,8 @@ use windows::{
             FILEOPERATION_FLAGS, FOF_NO_UI, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
             FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_PRESERVEFILEEXTENSIONS,
             FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IFileOperationProgressSink,
-            IFileOperationProgressSink_Impl, IShellItem, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+            IFileOperationProgressSink_Impl, IShellItem, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
+            SHERB_NOSOUND, SHEmptyRecycleBinW, TSF_DELETE_RECYCLE_IF_POSSIBLE,
         },
     },
     core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement},
@@ -376,6 +377,27 @@ impl Shell {
         self.run(FOF_NOCONFIRMATION | FOF_NOERRORUI, false, |operation| {
             Self::queue_delete(operation, items)
         })
+    }
+
+    /// Xóa hẳn các mục Windows đã trao, dùng cho mục đang ở trong Thùng rác.
+    pub fn erase_items(&self, items: &[IShellItem]) -> Outcome {
+        self.run(FOF_NOCONFIRMATION | FOF_NOERRORUI, false, |operation| {
+            for item in items {
+                // SAFETY: các đối tượng COM còn sống trong lời gọi.
+                unsafe { operation.DeleteItem(item, None)? };
+            }
+            Ok(())
+        })
+    }
+
+    /// Dọn sạch Thùng rác của mọi ổ. Chỉ gọi sau khi người dùng đã xác nhận.
+    pub fn empty_bin(&self) -> Result<()> {
+        let mut flags = SHERB_NOCONFIRMATION | SHERB_NOSOUND;
+        if self.owner.is_none() {
+            flags |= SHERB_NOPROGRESSUI;
+        }
+        // SAFETY: cửa sổ của app, hoặc không có; tên rỗng là mọi ổ.
+        unsafe { SHEmptyRecycleBinW(self.owner, PCWSTR::null(), flags) }
     }
 
     fn queue_delete(operation: &IFileOperation, items: &[PathBuf]) -> Result<()> {

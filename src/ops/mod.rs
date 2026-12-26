@@ -1,7 +1,9 @@
 //! Nơi duy nhất được thay đổi ổ đĩa (PLAN.md, B5.1). `tests/ops_guard.rs` giữ luật này.
 
+mod bin;
 pub mod engine;
 pub mod gate;
+mod many;
 pub mod own;
 pub mod shell;
 mod transfer;
@@ -25,12 +27,18 @@ pub struct Target {
 pub enum Job {
     NewFolder(PathBuf),
     Rename(Target, String),
+    /// Đổi tên nhiều mục, hoàn tác được bằng một lần Ctrl+Z.
+    RenameMany(Vec<(Target, String)>),
     Recycle(Vec<Target>),
     DeleteForever(Vec<Target>),
     Copy(Vec<PathBuf>, PathBuf),
     Move(Vec<PathBuf>, PathBuf),
     Zip(Vec<PathBuf>, PathBuf),
     Unzip(PathBuf, PathBuf),
+    /// Các mục trong Thùng rác, gọi bằng chỗ thật của chúng trên ổ đĩa.
+    Restore(Vec<PathBuf>),
+    EraseBinned(Vec<PathBuf>),
+    EmptyBin,
     Undo,
     Redo,
 }
@@ -82,6 +90,8 @@ pub enum Why {
     NoBin,
     /// Bản cũ bị thay, ở nơi không có Thùng rác.
     Replaced,
+    /// Dọn sạch Thùng rác.
+    Empty,
 }
 
 #[derive(Clone, Debug)]

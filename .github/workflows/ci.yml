@@ -30,6 +30,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --target $env:TARGET --all-targets -- -D warnings
       - run: cargo test --locked --target $env:TARGET
+      - name: Cài bộ lấy chữ của Windows, thứ máy cá nhân có sẵn
+        run: Install-WindowsFeature Search-Service | Out-Host
       - name: Tạo hai ổ đĩa ảo
         run: ./scripts/tao-o-ao.ps1
       - name: Thử thao tác file (chỉ trên máy ảo này)
@@ -39,7 +41,7 @@ jobs:
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $env:QCFILE_DU_LIEU = Join-Path $env:RUNNER_TEMP "du-lieu"
-          cargo test --locked --target $env:TARGET --test ifileoperation --test thao_tac --test thung_rac_nho --test thao_o --no-fail-fast -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
+          cargo test --locked --target $env:TARGET --test ifileoperation --test thao_tac --test tinh_nang --test thung_rac_nho --test thao_o --no-fail-fast -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
           $code = $LASTEXITCODE
           "| Mục | Kết quả |`n|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append
           Select-String "^.*(CKT|ĐO) \| (.*)$" ckt.log | ForEach-Object { "| $($_.Matches[0].Groups[2].Value) |" } | Out-File $env:GITHUB_STEP_SUMMARY -Append
@@ -81,6 +83,14 @@ jobs:
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           ./scripts/bam-thu.ps1
+      - name: Bấm thử hình thu nhỏ, xem trước, cây thư mục, Thùng rác, đổi tên nhiều, cột, tìm
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ./scripts/tinh-nang.ps1
       - name: Kéo thả bằng chuột thật (chỉ trên máy ảo này)
         if: ${{ !cancelled() }}
         timeout-minutes: 5

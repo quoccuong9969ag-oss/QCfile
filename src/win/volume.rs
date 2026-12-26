@@ -107,11 +107,13 @@ pub fn bin_size(path: &Path) -> u64 {
     total.min(40 * GB) / 20 + total.saturating_sub(40 * GB) / 25
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drive {
     pub root: PathBuf,
     pub label: String,
     pub free: Option<u64>,
+    /// Cỡ của cả ổ; 0 là chưa đọc được.
+    pub total: u64,
 }
 
 /// Có thể chậm với ổ mạng hay USB hỏng: không gọi trên luồng giao diện.
@@ -130,8 +132,17 @@ pub fn drives() -> Vec<Drive> {
             .map_or(String::new(), |()| {
                 from_wide(&name).to_string_lossy().into_owned()
             });
-            let free = free_space(&root);
-            Drive { root, label, free }
+            let (mut free, mut total) = (0, 0);
+            // SAFETY: hai biến cục bộ.
+            let read = unsafe {
+                GetDiskFreeSpaceExW(&wide(&root), Some(&mut free), Some(&mut total), None)
+            };
+            Drive {
+                root,
+                label,
+                free: read.is_ok().then_some(free),
+                total,
+            }
         })
         .collect()
 }

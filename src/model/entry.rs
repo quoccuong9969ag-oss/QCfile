@@ -1,8 +1,11 @@
-//! Một dòng trong danh sách, cách sắp xếp và lọc.
+//! Một dòng trong danh sách và các cột của nó.
 
-use std::ffi::{OsStr, OsString};
+use std::{
+    ffi::{OsStr, OsString},
+    sync::Arc,
+};
 
-use super::text::{fold, matches, natural};
+use super::text::fold;
 
 pub const HIDDEN: u32 = 0x2;
 pub const SYSTEM: u32 = 0x4;
@@ -11,6 +14,29 @@ pub const REPARSE: u32 = 0x400;
 const OFFLINE: u32 = 0x1000;
 const RECALL_ON_OPEN: u32 = 0x4_0000;
 const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+
+/// Những điều chỉ vài mục có: ổ đĩa, mục trong Thùng rác, hoặc file đã đọc thêm chi tiết.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct More {
+    /// Tên để hiện, khi `Entry::name` là đường dẫn đầy đủ.
+    pub title: Option<String>,
+    /// Thư mục cũ của mục trong Thùng rác.
+    pub place: String,
+    pub icon: Option<i32>,
+    /// Chỗ trống của ổ đĩa.
+    pub free: Option<u64>,
+    pub author: String,
+    /// Ngang và dọc của ảnh, video.
+    pub pixels: (u32, u32),
+    /// Độ dài của nhạc, video, tính bằng giây.
+    pub length: u64,
+}
+
+impl More {
+    pub fn area(&self) -> u64 {
+        u64::from(self.pixels.0) * u64::from(self.pixels.1)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -23,6 +49,9 @@ pub struct Entry {
     pub size: u64,
     pub created: u64,
     pub modified: u64,
+    /// Nội dung có chữ đang tìm.
+    pub has_text: bool,
+    pub more: Option<Arc<More>>,
 }
 
 impl Entry {
@@ -35,7 +64,15 @@ impl Entry {
             size,
             created,
             modified,
+            has_text: false,
+            more: None,
         }
+    }
+    /// Mục mang tên riêng để hiện; `name` là đường dẫn đầy đủ.
+    pub fn titled(mut self, more: More) -> Self {
+        self.key = fold(more.title.as_deref().unwrap_or_default());
+        self.more = Some(Arc::new(more));
+        self
     }
     /// Mục này khi nhìn từ một thư mục ở trên, cách nhau `inside`.
     pub fn within(mut self, inside: &OsStr) -> Self {
@@ -47,10 +84,16 @@ impl Entry {
     }
     /// Tên để hiện, không kèm đường đi.
     pub fn title(&self) -> String {
+        if let Some(title) = self.more.as_ref().and_then(|more| more.title.clone()) {
+            return title;
+        }
         split_place(&self.name.to_string_lossy()).1.to_owned()
     }
     /// Thư mục con chứa mục này; rỗng là nằm ngay trong thư mục đang xem.
     pub fn place(&self) -> String {
+        if let Some(more) = self.more.as_ref().filter(|more| more.title.is_some()) {
+            return more.place.clone();
+        }
         split_place(&self.name.to_string_lossy()).0.to_owned()
     }
     pub fn is_shown(&self, show_hidden: bool) -> bool {
@@ -79,6 +122,9 @@ impl Entry {
         extension(&self.name)
     }
     pub fn kind(&self) -> String {
+        if self.more.as_ref().is_some_and(|more| more.free.is_some()) {
+            return "Ổ đĩa".to_owned();
+        }
         if self.is_dir() {
             return if self.is_link() {
                 "Liên kết"
@@ -115,10 +161,72 @@ pub enum Column {
     Modified,
     Kind,
     Size,
+    /// Thư mục chứa mục này, khi đang tìm; chỗ cũ, khi xem Thùng rác.
+    Place,
+    Created,
+    Author,
+    Pixels,
+    Length,
+    /// Chỗ trống của ổ đĩa.
+    Free,
 }
 
 impl Column {
-    pub const ALL: [Self; 4] = [Self::Name, Self::Modified, Self::Kind, Self::Size];
+    pub const COUNT: usize = 10;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Name,
+        Self::Modified,
+        Self::Kind,
+        Self::Size,
+        Self::Place,
+        Self::Created,
+        Self::Author,
+        Self::Pixels,
+        Self::Length,
+        Self::Free,
+    ];
+    /// Các cột người dùng bật tắt được, theo thứ tự hiện.
+    pub const CHOICES: [Self; 7] = [
+        Self::Modified,
+        Self::Kind,
+        Self::Size,
+        Self::Created,
+        Self::Author,
+        Self::Pixels,
+        Self::Length,
+    ];
+    /// Các cột chia nhóm được.
+    pub const GROUPS: [Self; 6] = [
+        Self::Name,
+        Self::Modified,
+        Self::Created,
+        Self::Kind,
+        Self::Size,
+        Self::Author,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Tên",
+            Self::Modified => "Ngày sửa",
+            Self::Kind => "Loại",
+            Self::Size => "Cỡ",
+            Self::Place => "Nằm trong",
+            Self::Created => "Ngày tạo",
+            Self::Author => "Tác giả",
+            Self::Pixels => "Kích thước ảnh",
+            Self::Length => "Độ dài",
+            Self::Free => "Còn trống",
+        }
+    }
+    /// Phải mở từng file mới biết.
+    pub fn needs_reading(self) -> bool {
+        matches!(self, Self::Author | Self::Pixels | Self::Length)
+    }
+    /// Số thì canh phải.
+    pub fn is_number(self) -> bool {
+        matches!(self, Self::Size | Self::Free | Self::Length)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -127,75 +235,12 @@ pub struct Sort {
     pub descending: bool,
 }
 
-/// Số thứ tự các dòng cần hiện, đã lọc và sắp xếp. Thư mục luôn đứng trước.
-pub fn arrange(entries: &[Entry], filter: &str, show_hidden: bool, sort: Sort) -> Vec<u32> {
-    let query = fold(filter);
-    let mut rows: Vec<u32> = (0..entries.len() as u32)
-        .filter(|row| {
-            let entry = &entries[*row as usize];
-            entry.is_shown(show_hidden) && matches(&entry.key, &query)
-        })
-        .collect();
-    let by_name = |a: &Entry, b: &Entry| natural(&a.key, &b.key).then_with(|| a.name.cmp(&b.name));
-    rows.sort_by(|a, b| {
-        let (a, b) = (&entries[*a as usize], &entries[*b as usize]);
-        let order = match sort.column {
-            Column::Name => by_name(a, b),
-            Column::Modified => a.modified.cmp(&b.modified),
-            Column::Kind => a.extension().cmp(&b.extension()),
-            Column::Size => a.size.cmp(&b.size),
-        };
-        let order = if sort.descending {
-            order.reverse()
-        } else {
-            order
-        };
-        // Bằng nhau thì theo tên từ A tới Z, dù đang sắp giảm dần.
-        let order = order.then_with(|| by_name(a, b));
-        b.is_dir().cmp(&a.is_dir()).then(order)
-    });
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn entry(name: &str, attributes: u32, size: u64) -> Entry {
         Entry::new(name.into(), attributes, size, 0, 100 - size)
-    }
-
-    fn shown(entries: &[Entry], filter: &str, hidden: bool, sort: Sort) -> Vec<String> {
-        arrange(entries, filter, hidden, sort)
-            .iter()
-            .map(|row| entries[*row as usize].name.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    #[test]
-    fn thu_muc_truoc_va_an_file_an() {
-        let list = [
-            entry("b10.txt", 0, 1),
-            entry("b2.txt", 0, 9),
-            entry("Ảnh", DIRECTORY, 0),
-            entry("an.sys", HIDDEN, 0),
-            entry("pagefile.sys", HIDDEN | SYSTEM, 0),
-            entry("he-thong-khong-an", SYSTEM, 0),
-        ];
-        let name = Sort::default();
-        let normal = ["Ảnh", "b2.txt", "b10.txt", "he-thong-khong-an"];
-        assert_eq!(shown(&list, "", false, name), normal);
-        assert_eq!(shown(&list, "anh", false, name), ["Ảnh"]);
-        let all = ["Ảnh", "an.sys", "b2.txt", "b10.txt", "he-thong-khong-an"];
-        assert_eq!(shown(&list, "", true, name), all);
-        let size = Sort {
-            column: Column::Size,
-            descending: true,
-        };
-        assert_eq!(
-            shown(&list, "", false, size)[..3],
-            ["Ảnh", "b2.txt", "b10.txt"]
-        );
     }
 
     #[test]
@@ -208,10 +253,27 @@ mod tests {
         );
         assert_eq!(found.extension(), "pdf");
         assert_eq!(entry("doc", 0, 1).within(OsStr::new("v1.2")).kind(), "File");
-        // Chỉ so tên, không so tên thư mục chứa nó.
-        let list = [found];
-        assert_eq!(shown(&list, "hoa", false, Sort::default()).len(), 1);
-        assert_eq!(shown(&list, "thang", false, Sort::default()).len(), 0);
+    }
+
+    #[test]
+    fn muc_co_ten_rieng() {
+        let path = r"C:\$Recycle.Bin\S-1\$RAB.txt";
+        let binned = entry(path, 0, 1).titled(More {
+            title: Some("Hóa đơn.txt".into()),
+            place: r"D:\Kho".into(),
+            ..More::default()
+        });
+        assert_eq!(
+            (binned.title(), binned.place()),
+            ("Hóa đơn.txt".into(), r"D:\Kho".into())
+        );
+        assert_eq!((&*binned.key, &*binned.kind()), ("hoa don.txt", "TXT"));
+        let drive = entry(r"C:\", DIRECTORY, 9).titled(More {
+            title: Some("Windows (C:)".into()),
+            free: Some(3),
+            ..More::default()
+        });
+        assert_eq!((&*drive.title(), &*drive.kind()), ("Windows (C:)", "Ổ đĩa"));
     }
 
     #[test]

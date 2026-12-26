@@ -220,7 +220,7 @@ try {
     [Win]::GetWindowRect($bar, [ref]$size) | Out-Null
     if ([Win]::IsWindowVisible($box)) { throw "Ô gõ hiện khi chưa bấm" }
     Click $bar 12 10
-    Wait-For "bấm một nút trên thanh địa chỉ thì sang thư mục đó" { (Title) -notlike "Kho*" }
+    Wait-For "bấm nút đầu trên thanh địa chỉ thì sang This PC" { (Title) -like "This PC*" }
     Press @(18, 37)
     Wait-For "Alt+trái quay lại" { (Title) -like "Kho*" }
     Press @($Ctrl, 76)

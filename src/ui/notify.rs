@@ -9,7 +9,8 @@ use windows::Win32::{
             LVN_BEGINLABELEDITW, LVN_BEGINRDRAG, LVN_COLUMNCLICK, LVN_ENDLABELEDITW,
             LVN_GETDISPINFOW, LVN_ITEMCHANGED, LVN_ODFINDITEMW, LVN_ODSTATECHANGED, NM_CLICK,
             NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK, NM_RETURN, NMHDR, NMLISTVIEW, NMLVDISPINFOW,
-            NMLVFINDITEMW, TCHITTESTINFO, TCM_GETCURSEL, TCM_HITTEST, TCN_SELCHANGE,
+            NMLVFINDITEMW, NMTREEVIEWW, TCHITTESTINFO, TCM_GETCURSEL, TCM_HITTEST, TCN_SELCHANGE,
+            TVN_ITEMEXPANDINGW,
         },
         WindowsAndMessaging::{GetCursorPos, PostMessageW},
     },
@@ -17,9 +18,9 @@ use windows::Win32::{
 
 use super::actions::{run, ui};
 use super::{
-    WM_RENAME, WM_SELECT_STEM,
-    controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, field_at, send},
-    crumbs, dialogs, drag, list,
+    WM_RENAME, WM_SELECT_STEM, branches, columns,
+    controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, send},
+    crumbs, dialogs, drag, headings, list,
     menus::{self, Command},
     places, theme, with,
 };
@@ -142,10 +143,11 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
             LVN_COLUMNCLICK => {
                 // SAFETY: LVN_COLUMNCLICK luôn đi với NMLISTVIEW.
                 let info = unsafe { &*(lparam.0 as *const NMLISTVIEW) };
-                let column = field_at(info.hdr.hwndFrom, info.iSubItem);
+                let column = columns::at(info.iSubItem);
                 with(|app| app.sort_by(column));
             }
             NM_DBLCLK => run(Command::Open),
+            NM_CUSTOMDRAW => return headings::draw(ui()?, lparam),
             LVN_BEGINDRAG | LVN_BEGINRDRAG => drag::begin(ui()?),
             LVN_BEGINLABELEDITW => {
                 // SAFETY: LVN_BEGINLABELEDITW luôn đi với NMLVDISPINFOW.
@@ -191,6 +193,10 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
         ID_CRUMBS if code == NM_CUSTOMDRAW => return theme::draw_crumbs(header, lparam),
         ID_CRUMBS if code == NM_CLICK => crumbs::clicked_blank(ui()?, header, lparam),
         ID_PLACES => match code {
+            TVN_ITEMEXPANDINGW => {
+                // SAFETY: TVN_ITEMEXPANDINGW luôn đi với NMTREEVIEWW.
+                branches::expanding(unsafe { &*(lparam.0 as *const NMTREEVIEWW) });
+            }
             NM_CLICK | NM_RETURN => {
                 let ui = ui()?;
                 let index = if code == NM_CLICK {

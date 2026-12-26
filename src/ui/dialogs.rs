@@ -247,6 +247,7 @@ impl Ask for Owner {
         let title = match what.why {
             Why::Asked => "Xóa hẳn, không vào Thùng rác?",
             Why::NoBin => "Không vào được Thùng rác. Xóa hẳn?",
+            Why::Empty => "Dọn sạch Thùng rác?",
             Why::Replaced => "Bản cũ không vào được Thùng rác, sẽ mất hẳn. Vẫn thay?",
         };
         let mut text: String = what
@@ -254,19 +255,25 @@ impl Ask for Owner {
             .iter()
             .map(|name| format!("•  {name}\n"))
             .collect();
-        if what.total > what.names.len() {
+        if !what.names.is_empty() && what.total > what.names.len() {
             text += &format!("...và {} mục khác\n", what.total - what.names.len());
         }
-        if what.why != Why::Asked {
+        if matches!(what.why, Why::NoBin | Why::Replaced) {
             text += "\nNơi này không có Thùng rác, hoặc các mục này lớn hơn chỗ của Thùng rác.\n";
         }
         text += &format!(
-            "\nTổng cộng {} file, {}. Không lấy lại được.",
+            "\nTổng cộng {} {}, {}. Không lấy lại được.",
             format::count(what.files),
+            if what.why == Why::Empty {
+                "mục"
+            } else {
+                "file"
+            },
             format::size(what.bytes)
         );
+        text = text.trim_start().to_owned();
         let many = what.files >= MANY;
-        let check = format!("Tôi hiểu {} file này sẽ mất hẳn", format::count(what.files));
+        let check = format!("Tôi hiểu {} mục này sẽ mất hẳn", format::count(what.files));
         let dialog = Dialog {
             title,
             text: &text,

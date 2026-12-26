@@ -45,10 +45,13 @@ use windows::{
 use super::{
     clipboard,
     controls::{Ui, send},
-    crumbs, drag, list, menus, next_message, notify, places, with,
+    crumbs, drag, list, menus, next_message, notify, places, thumbs, with,
 };
 use crate::{
-    model::drag::{Action, Allowed, Keys, drive_letter},
+    model::{
+        drag::{Action, Allowed, Keys, drive_letter},
+        place,
+    },
     ops::Job,
     win::volume,
 };
@@ -153,8 +156,7 @@ fn describe(data: &IDataObject, what: Option<(Action, &Path)>) {
     let (image, message, insert): (DROPIMAGETYPE, &str, String) = match what {
         // `%1` được Windows thay bằng tên thư mục.
         Some((action, folder)) => {
-            let name = folder.file_name().unwrap_or(folder.as_os_str());
-            let name = name.to_string_lossy().into_owned();
+            let name = place::title(folder);
             match action {
                 Action::Copy => (DROPIMAGE_COPY, "Chép vào %1", name),
                 Action::Move => (DROPIMAGE_MOVE, "Chuyển vào %1", name),
@@ -209,7 +211,7 @@ fn look(ui: Ui, at: POINT) -> Option<(Spot, PathBuf)> {
         let row = list::row_at(ui, at);
         if let Some((row, (target, _))) = row
             .and_then(|row| Some((row, list::at(row)?)))
-            .filter(|(_, (target, _))| target.is_dir)
+            .filter(|(_, (target, _))| target.is_dir && !place::is_bin(&list::folder()))
         {
             return Some((Spot::Row(row), target.path));
         }
@@ -281,7 +283,9 @@ fn scroll(ui: Ui, at: POINT) -> bool {
     };
     let top = send(ui.list, LVM_GETTOPINDEX, 0, 0) as usize;
     let has_row = send(ui.list, LVM_GETITEMRECT, top, &raw mut row as isize) != 0;
-    let height = if has_row { row.bottom - row.top } else { 20 };
+    // Dạng lưới có ô cao: chỉ cuộn khi chuột tới sát mép.
+    let has_row = has_row && !thumbs::is_open();
+    let height = if has_row { row.bottom - row.top } else { 24 };
     // Dòng tiêu đề cột nằm trên dòng đầu.
     let start = if window == ui.list && has_row {
         row.top
@@ -324,7 +328,11 @@ fn effect_of(action: Action) -> DROPEFFECT {
 impl Hover {
     fn new(data: &IDataObject) -> Self {
         let own = drag::dragged();
-        let sources = if own.is_empty() { files_of(data) } else { own };
+        let sources = if own.is_empty() {
+            files_of(data)
+        } else {
+            own.into_iter().map(|target| target.path).collect()
+        };
         let now = Instant::now();
         Self {
             data: data.clone(),
@@ -342,6 +350,11 @@ impl Hover {
     }
 
     fn allowed(&self, folder: &Path, source: DROPEFFECT) -> Allowed {
+        if place::is_virtual(folder) {
+            // Thả vào Thùng rác là xóa, chỉ làm với các mục đang xem trong QCfile.
+            let can_move = place::is_bin(folder) && !drag::dragged().is_empty();
+            return Allowed::only_move(can_move);
+        }
         Allowed::new(
             &self.texts,
             &folder.to_string_lossy(),
@@ -373,6 +386,10 @@ impl Hover {
         state: MODIFIERKEYS_FLAGS,
         source: DROPEFFECT,
     ) -> Option<Action> {
+        if place::is_virtual(folder) {
+            let can_move = self.allowed(folder, source).can_move;
+            return can_move.then_some(Action::Move);
+        }
         let same_drive = self.is_same_drive(folder);
         self.allowed(folder, source).choose(keys(state), same_drive)
     }
@@ -478,6 +495,7 @@ fn finish(
     let _ = unsafe { SetForegroundWindow(ui.window) };
     let sources = std::mem::take(&mut hover.sources);
     let (job, effect) = match action {
+        _ if place::is_bin(&folder) => (Job::Recycle(drag::dragged()), DROPEFFECT_NONE),
         Action::Copy => (Job::Copy(sources, folder), DROPEFFECT_COPY),
         Action::Move => (Job::Move(sources, folder), DROPEFFECT_NONE),
     };

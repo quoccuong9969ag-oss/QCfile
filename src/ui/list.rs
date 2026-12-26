@@ -5,34 +5,36 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::mpsc::Sender,
+    sync::{Arc, mpsc::Sender},
 };
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::Gdi::ScreenToClient,
     UI::{
         Controls::{
-            EM_SETSEL, LIST_VIEW_ITEM_STATE_FLAGS, LVHITTESTINFO, LVIF_IMAGE, LVIF_STATE,
-            LVIF_TEXT, LVIS_CUT, LVIS_DROPHILITED, LVIS_FOCUSED, LVIS_OVERLAYMASK, LVIS_SELECTED,
-            LVITEMW, LVM_EDITLABELW, LVM_ENSUREVISIBLE, LVM_GETEDITCONTROL, LVM_GETNEXTITEM,
-            LVM_HITTEST, LVM_REDRAWITEMS, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_FOCUSED,
-            LVNI_SELECTED, NMLVDISPINFOW, NMLVFINDITEMW,
+            EM_SETSEL, I_IMAGENONE, LIST_VIEW_ITEM_STATE_FLAGS, LVHITTESTINFO, LVIF_IMAGE,
+            LVIF_STATE, LVIF_TEXT, LVIR_ICON, LVIS_CUT, LVIS_DROPHILITED, LVIS_FOCUSED,
+            LVIS_OVERLAYMASK, LVIS_SELECTED, LVITEMW, LVM_EDITLABELW, LVM_ENSUREVISIBLE,
+            LVM_GETEDITCONTROL, LVM_GETITEMRECT, LVM_GETNEXTITEM, LVM_HITTEST, LVM_REDRAWITEMS,
+            LVM_SCROLL, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_FOCUSED, LVNI_SELECTED,
+            NMLVDISPINFOW, NMLVFINDITEMW,
         },
         WindowsAndMessaging::{PostMessageW, WM_SETREDRAW},
     },
 };
 
 use super::{
-    WM_SELECTION,
-    controls::{PLACE, Ui, field_at, send},
-    icons,
+    WM_SELECTION, columns,
+    controls::{Ui, send},
+    icons, thumbs,
 };
 use crate::{
     model::{
-        entry::{Entry, Sort, arrange},
+        entry::{Column, Entry, More},
         format, names,
         text::fold,
+        view::{HEADING, View, arrange},
     },
     ops::Target,
     win::date,
@@ -44,27 +46,15 @@ pub const CALLBACK_STATES: u32 = LVIS_CUT.0 | LVIS_OVERLAYMASK.0 | LVIS_DROPHILI
 const BOTH: LIST_VIEW_ITEM_STATE_FLAGS =
     LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0);
 
-impl View {
-    /// Có tìm trong thư mục con không. Một chữ thì ra quá nhiều, nên chỉ lọc tại chỗ.
-    pub fn is_deep(&self) -> bool {
-        self.filter.trim().chars().count() >= 2
-    }
-}
-
-pub struct View {
-    pub filter: String,
-    pub show_hidden: bool,
-    pub sort: Sort,
-}
-
 #[derive(Default)]
 struct Model {
     folder: PathBuf,
     /// Mục ngay trong thư mục, rồi tới kết quả tìm trong thư mục con từ vị trí `top` trở đi.
     entries: Vec<Entry>,
     top: usize,
-    /// Dòng đang hiện, là số thứ tự trong `entries`.
+    /// Dòng đang hiện, là số thứ tự trong `entries`, hoặc trong `headings` nếu có cờ `HEADING`.
     rows: Vec<u32>,
+    headings: Vec<String>,
     by_kind: HashMap<String, i32>,
     own: HashMap<OsString, Option<i32>>,
     ask_icon: Option<Sender<PathBuf>>,
@@ -72,14 +62,37 @@ struct Model {
 }
 
 impl Model {
+    /// Mục ở một dòng. `None` là dòng tiêu đề của nhóm.
     fn at(&self, row: usize) -> Option<&Entry> {
         self.entries.get(*self.rows.get(row)? as usize)
     }
 
+    fn heading(&self, row: usize) -> Option<&str> {
+        let index = *self.rows.get(row)? & !HEADING;
+        self.headings
+            .get(index as usize)
+            .filter(|_| self.rows[row] & HEADING != 0)
+            .map(String::as_str)
+    }
+
+    fn arrange(&mut self, view: &View) {
+        let mut view = view.clone();
+        if thumbs::is_open() {
+            view.group = None; // Dạng lưới không có chỗ cho dòng tiêu đề.
+        }
+        (self.rows, self.headings) = arrange(&self.entries, &view);
+    }
+
     fn icon(&mut self, row: usize) -> i32 {
         let Some(entry) = self.at(row) else {
-            return 0;
+            return I_IMAGENONE;
         };
+        if let Some(image) = thumbs::image(entry, &self.folder.join(&entry.name)) {
+            return image;
+        }
+        if let Some(icon) = entry.more.as_ref().and_then(|more| more.icon) {
+            return icon;
+        }
         let (is_dir, extension) = (entry.is_dir(), entry.extension());
         // Biểu tượng riêng cần đọc file, nên không hỏi với file còn trên đám mây.
         if !is_dir && icons::has_own_icon(&extension) && !entry.is_cloud() {
@@ -187,7 +200,8 @@ pub fn totals(ui: Ui) -> (usize, usize, usize, u64) {
         let (count, bytes) = files.fold((0, 0), |(count, bytes), entry| {
             (count + 1, bytes + entry.size)
         });
-        (list.rows.len(), rows.len(), count, bytes)
+        let chosen = rows.iter().filter(|row| list.at(**row).is_some()).count();
+        (list.rows.len() - list.headings.len(), chosen, count, bytes)
     })
 }
 
@@ -196,19 +210,25 @@ pub fn totals(ui: Ui) -> (usize, usize, usize, u64) {
 pub fn show(ui: Ui, folder: &Path, entries: Vec<Entry>, view: &View, select: &[OsString]) {
     let same = read(|list| list.folder == folder);
     let keep = names_of(ui);
+    if !same {
+        thumbs::forget_waiting();
+    }
     LIST.with_borrow_mut(|list| {
         let mut entries = entries;
         let top = entries.len();
-        if !same {
+        if same {
+            keep_known(&mut entries, &list.entries);
+            if view.is_deep() {
+                // Kết quả trong thư mục con còn dùng được tới khi tìm lại xong.
+                entries.extend(list.entries.drain(list.top..));
+            }
+        } else {
             list.own.clear();
-        } else if view.is_deep() {
-            // Kết quả trong thư mục con còn dùng được tới khi tìm lại xong.
-            entries.extend(list.entries.drain(list.top..));
         }
         list.top = top;
-        list.rows = arrange(&entries, &view.filter, view.show_hidden, view.sort);
         list.folder = folder.to_owned();
         list.entries = entries;
+        list.arrange(view);
     });
     let chosen: HashSet<OsString> = select.iter().cloned().collect();
     match (chosen.is_empty(), same) {
@@ -218,15 +238,53 @@ pub fn show(ui: Ui, folder: &Path, entries: Vec<Entry>, view: &View, select: &[O
     }
 }
 
-/// Thay hoặc thêm kết quả tìm trong thư mục con, giữ các mục đang chọn.
-pub fn show_found(ui: Ui, found: Vec<Entry>, add: bool, view: &View, select: &[OsString]) {
+/// Mục không đổi từ lần đọc trước thì giữ các chi tiết đã đọc và kết quả tìm trong nội dung.
+fn keep_known(entries: &mut [Entry], old: &[Entry]) {
+    let known: HashMap<&OsString, &Entry> = old
+        .iter()
+        .filter(|entry| entry.has_text || entry.more.is_some())
+        .map(|entry| (&entry.name, entry))
+        .collect();
+    if known.is_empty() {
+        return;
+    }
+    for entry in entries {
+        if let Some(old) = known.get(&entry.name)
+            && (old.size, old.modified) == (entry.size, entry.modified)
+        {
+            entry.has_text = old.has_text;
+            entry.more = entry.more.take().or_else(|| old.more.clone());
+        }
+    }
+}
+
+/// Thay hoặc thêm kết quả tìm trong thư mục con, giữ các mục đang chọn. `inside` là các mục ngay trong
+/// thư mục có chữ cần tìm trong nội dung.
+pub fn show_found(
+    ui: Ui,
+    found: Vec<Entry>,
+    inside: Vec<OsString>,
+    add: bool,
+    view: &View,
+    select: &[OsString],
+) {
     let keep = names_of(ui);
     LIST.with_borrow_mut(|list| {
+        let top = list.top;
         if !add {
-            list.entries.truncate(list.top);
+            list.entries.truncate(top);
+            list.entries
+                .iter_mut()
+                .for_each(|entry| entry.has_text = false);
+        }
+        if !inside.is_empty() {
+            let inside: HashSet<OsString> = inside.into_iter().collect();
+            for entry in &mut list.entries[..top] {
+                entry.has_text |= inside.contains(&entry.name);
+            }
         }
         list.entries.extend(found);
-        list.rows = arrange(&list.entries, &view.filter, view.show_hidden, view.sort);
+        list.arrange(view);
     });
     if select.is_empty() {
         apply(ui, &keep.0, keep.1.as_ref(), false);
@@ -243,9 +301,61 @@ pub fn rearrange(ui: Ui, view: &View) {
         if !view.is_deep() {
             list.entries.truncate(list.top);
         }
-        list.rows = arrange(&list.entries, &view.filter, view.show_hidden, view.sort);
+        list.arrange(view);
     });
     apply(ui, &keep.0, keep.1.as_ref(), true);
+}
+
+/// Sắp lại mà giữ nguyên chỗ đang xem.
+pub fn arrange_again(ui: Ui, view: &View) {
+    let keep = names_of(ui);
+    LIST.with_borrow_mut(|list| list.arrange(view));
+    apply(ui, &keep.0, keep.1.as_ref(), false);
+}
+
+/// Chữ cần tìm đã đổi: kết quả tìm trong nội dung lúc trước không còn đúng.
+pub fn forget_text() {
+    LIST.with_borrow_mut(|list| {
+        list.entries
+            .iter_mut()
+            .for_each(|entry| entry.has_text = false);
+    });
+}
+
+/// Các file chưa đọc chi tiết. File còn trên đám mây thì bỏ qua, vì mở ra là Windows tải về.
+pub fn without_details() -> Vec<OsString> {
+    read(|list| {
+        list.entries
+            .iter()
+            .filter(|entry| entry.more.is_none() && !entry.is_dir() && !entry.is_cloud())
+            .map(|entry| entry.name.clone())
+            .collect()
+    })
+}
+
+/// Ghi các chi tiết vừa đọc xong.
+pub fn set_details(ui: Ui, folder: &Path, details: Vec<(OsString, More)>) {
+    let details: HashMap<OsString, More> = details.into_iter().collect();
+    LIST.with_borrow_mut(|list| {
+        if list.folder == folder {
+            for entry in &mut list.entries {
+                if let Some(more) = details.get(&entry.name) {
+                    entry.more = Some(Arc::new(more.clone()));
+                }
+            }
+        }
+    });
+    ui.repaint_list();
+}
+
+/// Tên mọi mục trong thư mục, viết thường, để biết tên nào đã có.
+pub fn names_here() -> HashSet<String> {
+    read(|list| {
+        list.entries[..list.top]
+            .iter()
+            .map(|entry| entry.name.to_string_lossy().to_lowercase())
+            .collect()
+    })
 }
 
 fn names_of(ui: Ui) -> (HashSet<OsString>, Option<OsString>) {
@@ -274,8 +384,10 @@ fn apply(ui: Ui, chosen: &HashSet<OsString>, focus: Option<&OsString>, scroll: b
         let mut marks = Vec::new();
         let mut focused = None;
         if !chosen.is_empty() || focus.is_some() {
-            for (row, index) in list.rows.iter().enumerate() {
-                let name = &list.entries[*index as usize].name;
+            for row in 0..list.rows.len() {
+                let Some(Entry { name, .. }) = list.at(row) else {
+                    continue;
+                };
                 if chosen.contains(name) {
                     marks.push(row);
                 }
@@ -287,6 +399,16 @@ fn apply(ui: Ui, chosen: &HashSet<OsString>, focus: Option<&OsString>, scroll: b
         (list.rows.len(), marks, focused)
     });
     let old_focus = focused_row(ui);
+    // Dạng lưới luôn cuộn về đầu khi đổi số mục, nên phải tự nhớ chỗ.
+    let height = |ui: Ui| {
+        let mut area = RECT {
+            left: LVIR_ICON as i32,
+            ..Default::default()
+        };
+        let read = send(ui.list, LVM_GETITEMRECT, 0, &raw mut area as isize);
+        if read == 0 { 0 } else { area.top }
+    };
+    let before = (thumbs::is_open() && !scroll).then(|| height(ui));
     send(ui.list, WM_SETREDRAW, 0, 0);
     set_state(ui, usize::MAX, LIST_VIEW_ITEM_STATE_FLAGS(0));
     send(ui.list, LVM_SETITEMCOUNT, count, LVSICF_NOSCROLL);
@@ -297,6 +419,8 @@ fn apply(ui: Ui, chosen: &HashSet<OsString>, focus: Option<&OsString>, scroll: b
         // Mục đang đứng đã mất (vừa xóa) thì đứng ở dòng cùng chỗ, nhưng không chọn nó.
         let nearby = old_focus.filter(|_| !scroll).unwrap_or(0).min(count - 1);
         let row = focused.or(marks.first().copied()).unwrap_or(nearby);
+        // Dưới dòng tiêu đề luôn có ít nhất một mục.
+        let row = row + usize::from(is_heading(row));
         let state = if marks.contains(&row) {
             BOTH
         } else {
@@ -305,11 +429,28 @@ fn apply(ui: Ui, chosen: &HashSet<OsString>, focus: Option<&OsString>, scroll: b
         set_state(ui, row, state);
         if scroll {
             send(ui.list, LVM_ENSUREVISIBLE, row, 0);
+        } else if let Some(before) = before {
+            let step = height(ui) - before;
+            send(ui.list, LVM_SCROLL, 0, step as isize);
         }
     }
     send(ui.list, WM_SETREDRAW, 1, 0);
     ui.repaint_list();
     selection_changed(ui.window);
+}
+
+/// Dòng này là tiêu đề của nhóm.
+pub fn is_heading(row: usize) -> bool {
+    read(|list| list.heading(row).is_some())
+}
+pub fn heading(row: usize) -> Option<String> {
+    read(|list| list.heading(row).map(str::to_owned))
+}
+pub fn is_empty() -> bool {
+    read(|list| list.rows.is_empty())
+}
+pub fn has_headings() -> bool {
+    read(|list| !list.headings.is_empty())
 }
 
 pub fn select_all(ui: Ui) {
@@ -329,7 +470,7 @@ fn set_state_kept(ui: Ui, row: usize, state: LIST_VIEW_ITEM_STATE_FLAGS) {
 pub fn select_first(ui: Ui) {
     set_state(ui, usize::MAX, LIST_VIEW_ITEM_STATE_FLAGS(0));
     if read(|list| !list.rows.is_empty()) {
-        set_state(ui, 0, BOTH);
+        set_state(ui, usize::from(is_heading(0)), BOTH);
     }
 }
 
@@ -353,7 +494,8 @@ pub fn select_stem(ui: Ui, row: usize) {
 
 pub fn set_icon(ui: Ui, path: &Path, icon: i32) {
     let row = LIST.with_borrow_mut(|list| {
-        let name = path.strip_prefix(&list.folder).ok()?.as_os_str().to_owned();
+        let name = path.strip_prefix(&list.folder).unwrap_or(path);
+        let name = name.as_os_str().to_owned();
         let row = (0..list.rows.len()).find(|row| list.at(*row).is_some_and(|e| e.name == name));
         list.own.insert(name, Some(icon));
         row
@@ -396,7 +538,7 @@ pub fn selection_seen() {
 
 /// ListView hỏi nội dung một ô.
 pub fn fill(info: &mut NMLVDISPINFOW) {
-    let field = field_at(info.hdr.hwndFrom, info.item.iSubItem);
+    let column = columns::at(info.item.iSubItem);
     let item = &mut info.item;
     let Ok(row) = usize::try_from(item.iItem) else {
         return;
@@ -409,10 +551,8 @@ pub fn fill(info: &mut NMLVDISPINFOW) {
             item.iImage = list.icon(row);
         }
         let link = list.link;
-        let Some(entry) = list.at(row) else {
-            return;
-        };
-        if item.mask.contains(LVIF_STATE) {
+        let entry = list.at(row);
+        if let Some(entry) = entry.filter(|_| item.mask.contains(LVIF_STATE)) {
             item.state = LIST_VIEW_ITEM_STATE_FLAGS(
                 if entry.is_hidden() { LVIS_CUT.0 } else { 0 }
                     | if entry.is_link() || entry.extension() == "lnk" {
@@ -428,14 +568,10 @@ pub fn fill(info: &mut NMLVDISPINFOW) {
             );
         }
         if item.mask.contains(LVIF_TEXT) && item.cchTextMax > 0 && !item.pszText.is_null() {
-            let text = match field {
-                0 => entry.title(),
-                PLACE => entry.place(),
-                1 => date(entry.modified),
-                2 if entry.is_cloud() => format!("{} (trên mạng)", entry.kind()),
-                2 => entry.kind(),
-                _ if entry.is_dir() => String::new(),
-                _ => format::size(entry.size),
+            let text = match entry {
+                Some(entry) => cell(entry, column),
+                None if column == Column::Name => list.heading(row).unwrap_or("").to_owned(),
+                None => String::new(),
             };
             let room = item.cchTextMax as usize - 1;
             let units: Vec<u16> = text.encode_utf16().take(room).chain([0]).collect();
@@ -443,6 +579,34 @@ pub fn fill(info: &mut NMLVDISPINFOW) {
             unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), item.pszText.0, units.len()) };
         }
     });
+}
+
+/// Chữ trong một ô.
+fn cell(entry: &Entry, column: Column) -> String {
+    let more = entry.more.as_deref();
+    let drive = more.and_then(|more| more.free);
+    match column {
+        Column::Name => entry.title(),
+        Column::Place => entry.place(),
+        Column::Modified => date(entry.modified),
+        Column::Created => date(entry.created),
+        Column::Kind if entry.is_cloud() => format!("{} (trên mạng)", entry.kind()),
+        Column::Kind => entry.kind(),
+        // Ổ đĩa có cỡ 0 là ổ chưa đọc được, ví dụ khe thẻ nhớ đang trống.
+        Column::Size if entry.is_dir() && (drive.is_none() || entry.size == 0) => String::new(),
+        Column::Size => format::size(entry.size),
+        Column::Free if entry.size == 0 => String::new(),
+        Column::Free => drive.map_or(String::new(), format::size),
+        Column::Author => more.map_or(String::new(), |more| more.author.clone()),
+        Column::Pixels => match more.map(|more| more.pixels) {
+            None | Some((0, _) | (_, 0)) => String::new(),
+            Some((wide, high)) => format!("{wide} x {high}"),
+        },
+        Column::Length => match more.map_or(0, |more| more.length) {
+            0 => String::new(),
+            seconds => format::length(seconds),
+        },
+    }
 }
 
 /// Gõ vài chữ đầu để nhảy tới mục, không cần dấu. -1 là không có.

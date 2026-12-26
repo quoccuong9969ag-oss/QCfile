@@ -9,12 +9,12 @@ use windows::{
         Graphics::{
             Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             Gdi::{
-                BeginPaint, COLOR_WINDOW, COLOR_WINDOWTEXT, DC_BRUSH, DRAW_TEXT_FORMAT, DT_CENTER,
-                DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-                DrawTextW, EndPaint, FillRect, GetDC, GetStockObject, GetSysColor, HBRUSH, HDC,
-                HGDIOBJ, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME,
-                RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetBkMode,
-                SetDCBrushColor, SetTextColor, TRANSPARENT,
+                BeginPaint, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, DC_BRUSH,
+                DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+                DT_SINGLELINE, DT_VCENTER, DrawTextW, EndPaint, FillRect, GetDC, GetStockObject,
+                GetSysColor, HBRUSH, HDC, HGDIOBJ, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN,
+                RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject,
+                SetBkColor, SetBkMode, SetDCBrushColor, SetTextColor, TRANSPARENT,
             },
         },
         System::{
@@ -59,6 +59,8 @@ const HOT: COLORREF = gray(0x45);
 const LINE: COLORREF = gray(0x50);
 const TEXT: COLORREF = gray(0xF0);
 const FAINT: COLORREF = gray(0xB4);
+/// Chữ chính, chữ phụ và nền của vùng nội dung lúc tối.
+pub const DARK_CONTENT: [COLORREF; 3] = [TEXT, FAINT, FIELD];
 /// Dải chế độ thử, màu viết theo thứ tự xanh dương, xanh lá, đỏ.
 pub const BANNER: COLORREF = COLORREF(0x0000_3C56);
 
@@ -203,11 +205,13 @@ fn apply(ui: Ui) {
             ui.back,
             ui.forward,
             ui.up,
+            ui.find,
             ui.menu,
             ui.address,
             ui.filter,
             ui.places,
             ui.list,
+            ui.preview,
             header(ui),
         ],
         dark,
@@ -237,7 +241,9 @@ fn apply(ui: Ui) {
             (ui.back, button),
             (ui.forward, button),
             (ui.up, button),
+            (ui.find, button),
             (ui.menu, button),
+            (ui.preview, explorer),
             (ui.address, input),
             (ui.filter, input),
             (ui.places, explorer),
@@ -247,7 +253,7 @@ fn apply(ui: Ui) {
             let _ = SetWindowTheme(control, name, None);
         }
         // Viền lõm của Windows luôn sáng, nên lúc tối thì bỏ.
-        for control in [ui.places, ui.list] {
+        for control in [ui.places, ui.list, ui.preview] {
             let edge = WS_EX_CLIENTEDGE.0 as isize;
             let style = GetWindowLongPtrW(control, GWL_EXSTYLE) & !edge;
             SetWindowLongPtrW(
@@ -300,7 +306,60 @@ pub fn window_color(dc: WPARAM) -> isize {
     color(dc, WINDOW)
 }
 
-fn fill(dc: HDC, area: &RECT, color: COLORREF) {
+/// Màu của vùng nội dung: chữ chính, chữ phụ và nền.
+pub fn content_colors() -> [COLORREF; 3] {
+    if is_dark() {
+        return DARK_CONTENT;
+    }
+    // SAFETY: hàm không có điều kiện gì.
+    unsafe {
+        [COLOR_WINDOWTEXT, COLOR_GRAYTEXT, COLOR_WINDOW].map(|index| COLORREF(GetSysColor(index)))
+    }
+}
+/// Màu chữ của dòng tiêu đề nhóm.
+pub fn heading_color() -> COLORREF {
+    // Xanh đậm trên nền sáng, xanh nhạt trên nền tối.
+    COLORREF(if is_dark() { 0x00FF_CC99 } else { 0x0099_3300 })
+}
+/// Nền và chữ của một control nằm trong vùng nội dung, trả lời cho WM_CTLCOLOR...
+pub fn content_color(dc: WPARAM) -> isize {
+    let [text, _, back] = content_colors();
+    let brush = color(dc, back);
+    // SAFETY: DC do thông điệp đưa.
+    unsafe { SetTextColor(HDC(dc.0 as *mut _), text) };
+    brush
+}
+
+/// Màu cho một cửa sổ riêng của app, ví dụ bảng đổi tên. Gọi lại được khi đổi sáng, tối.
+pub fn dress(window: HWND, buttons: &[HWND], inputs: &[HWND], list: HWND) {
+    let dark = is_dark();
+    allow_dark(&[&[window, list], buttons, inputs].concat(), dark);
+    let [text, _, back] = content_colors();
+    let pick = |in_dark: PCWSTR, in_light: PCWSTR| if dark { in_dark } else { in_light };
+    // SAFETY: mọi control còn sống, cùng luồng; tên giao diện là chuỗi tĩnh; hàm vẽ là hàm tĩnh.
+    unsafe {
+        let title = BOOL::from(dark);
+        let _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const title).cast(),
+            size_of::<BOOL>() as u32,
+        );
+        for button in buttons {
+            let _ = SetWindowTheme(*button, pick(w!("DarkMode_Explorer"), PCWSTR::null()), None);
+        }
+        for input in inputs {
+            let _ = SetWindowTheme(*input, pick(w!("DarkMode_CFD"), PCWSTR::null()), None);
+        }
+        let _ = SetWindowTheme(list, pick(w!("DarkMode_Explorer"), w!("Explorer")), None);
+        let _ = SetWindowSubclass(list, Some(paint_control), ID_LIST, 0);
+    }
+    send(list, LVM_SETBKCOLOR, 0, back.0 as isize);
+    send(list, LVM_SETTEXTBKCOLOR, 0, back.0 as isize);
+    send(list, LVM_SETTEXTCOLOR, 0, text.0 as isize);
+}
+
+pub fn fill(dc: HDC, area: &RECT, color: COLORREF) {
     // SAFETY: `dc` đang được vẽ; chổi có sẵn của Windows, không phải xóa.
     unsafe {
         SetDCBrushColor(dc, color);
@@ -319,7 +378,7 @@ pub fn erase(window: HWND, dc: WPARAM) {
     fill(HDC(dc.0 as *mut _), &client(window), WINDOW);
 }
 
-fn write(dc: HDC, text: &[u16], mut area: RECT, color: COLORREF, format: DRAW_TEXT_FORMAT) {
+pub fn write(dc: HDC, text: &[u16], mut area: RECT, color: COLORREF, format: DRAW_TEXT_FORMAT) {
     let end = text
         .iter()
         .position(|unit| *unit == 0)

@@ -13,18 +13,15 @@ use windows::{
         System::SystemServices::{SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_NOTIFY},
         UI::{
             Controls::{
-                CCS_NODIVIDER, CCS_NOPARENTALIGN, CCS_NORESIZE, EM_SETCUEBANNER, HDF_SORTDOWN,
-                HDF_SORTUP, HDI_FORMAT, HDITEMW, HDM_GETITEMCOUNT, HDM_GETITEMW, HDM_SETITEMW,
-                ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES,
-                INITCOMMONCONTROLSEX, InitCommonControlsEx, LVCF_FMT, LVCF_SUBITEM, LVCF_TEXT,
-                LVCF_WIDTH, LVCFMT_LEFT, LVCFMT_RIGHT, LVCOLUMNW, LVM_DELETECOLUMN,
-                LVM_GETCOLUMNWIDTH, LVM_GETHEADER, LVM_INSERTCOLUMNW, LVM_SETCALLBACKMASK,
-                LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETIMAGELIST, LVS_EDITLABELS,
-                LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_OWNERDATA, LVS_REPORT,
-                LVS_SHAREIMAGELISTS, LVS_SHOWSELALWAYS, LVSIL_SMALL, SB_SETPARTS, SB_SETTEXTW,
-                SBARS_SIZEGRIP, STATUSCLASSNAMEW, SetWindowTheme, TBSTYLE_FLAT, TBSTYLE_LIST,
-                TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS, TCM_INSERTITEMW, TCM_SETCURSEL,
-                TCM_SETPADDING, TCS_FOCUSNEVER, TOOLBARCLASSNAMEW, TVS_FULLROWSELECT,
+                CCS_NODIVIDER, CCS_NOPARENTALIGN, CCS_NORESIZE, EM_SETCUEBANNER, ICC_BAR_CLASSES,
+                ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX,
+                InitCommonControlsEx, LVM_SETCALLBACKMASK, LVM_SETEXTENDEDLISTVIEWSTYLE,
+                LVM_SETIMAGELIST, LVS_AUTOARRANGE, LVS_EDITLABELS, LVS_EX_DOUBLEBUFFER,
+                LVS_EX_FULLROWSELECT, LVS_OWNERDATA, LVS_REPORT, LVS_SHAREIMAGELISTS,
+                LVS_SHOWSELALWAYS, LVSIL_SMALL, SB_SETPARTS, SB_SETTEXTW, SBARS_SIZEGRIP,
+                STATUSCLASSNAMEW, SetWindowTheme, TBSTYLE_FLAT, TBSTYLE_LIST, TCIF_TEXT, TCITEMW,
+                TCM_DELETEALLITEMS, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETPADDING, TCS_FOCUSNEVER,
+                TOOLBARCLASSNAMEW, TVS_FULLROWSELECT, TVS_HASBUTTONS, TVS_LINESATROOT,
                 TVS_NOHSCROLL, TVS_SHOWSELALWAYS, TVS_TRACKSELECT, WC_BUTTONW, WC_EDITW,
                 WC_LISTVIEWW, WC_STATICW, WC_TABCONTROLW, WC_TREEVIEWW,
             },
@@ -44,11 +41,8 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 
-use super::{CLASS_NAME, TITLE, crumbs, icons, theme};
-use crate::{
-    model::{entry::Sort, settings::IconSize},
-    win::from_wide,
-};
+use super::{CLASS_NAME, TITLE, crumbs, icons, preview, theme};
+use crate::{model::place, win::from_wide};
 
 pub const ID_TABS: usize = 1;
 pub const ID_CRUMBS: usize = 4;
@@ -58,6 +52,9 @@ pub const ID_BANNER: usize = 8;
 pub const ID_PLACES: usize = 9;
 pub const ID_LIST: usize = 10;
 pub const ID_STATUS: usize = 11;
+pub const ID_PREVIEW: usize = 12;
+/// Khe giữa các phần, kéo được để đổi độ rộng.
+const GAP: i32 = 5;
 
 const YELLOW: COLORREF = COLORREF(0x00B8_F1FF);
 
@@ -72,11 +69,17 @@ pub struct Ui {
     pub crumbs: HWND,
     pub address: HWND,
     pub filter: HWND,
+    /// Nút mở các điều kiện tìm.
+    pub find: HWND,
     pub menu: HWND,
     pub banner: HWND,
     pub places: HWND,
     pub list: HWND,
+    pub preview: HWND,
     pub status: HWND,
+    /// Độ rộng của cột trái và của khung xem trước (0 là đang tắt), theo màn hình 96 dpi.
+    pub side: i32,
+    pub preview_side: i32,
     font: HFONT,
     yellow: HBRUSH,
     has_banner: bool,
@@ -97,7 +100,7 @@ pub fn text_of(window: HWND) -> String {
     }
 }
 
-fn set_text(window: HWND, text: &str) {
+pub fn set_text(window: HWND, text: &str) {
     if text_of(window) != text {
         // SAFETY: chuỗi sống tới hết câu lệnh.
         let _ = unsafe { SetWindowTextW(window, &HSTRING::from(text)) };
@@ -160,6 +163,7 @@ fn app_icon(instance: HINSTANCE, metric: SYSTEM_METRICS_INDEX) -> HICON {
 }
 
 pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
+    preview::register(instance);
     let make = |class: PCWSTR, text: PCWSTR, style: u32, edge: WINDOW_EX_STYLE, id: usize| {
         // SAFETY: tên lớp và chữ là chuỗi tĩnh; `window` là cửa sổ cha còn sống.
         unsafe {
@@ -216,6 +220,13 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
         )?,
         address: make(WC_EDITW, w!(""), input, edge, ID_ADDRESS)?,
         filter: make(WC_EDITW, w!(""), input, edge, ID_FILTER)?,
+        find: make(
+            WC_BUTTONW,
+            w!("Lọc ▾"),
+            button,
+            none,
+            super::menus::Command::FindMenu.id(),
+        )?,
         menu: make(
             WC_BUTTONW,
             w!("Menu ▾"),
@@ -233,7 +244,13 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
         places: make(
             WC_TREEVIEWW,
             w!(""),
-            WS_TABSTOP.0 | TVS_FULLROWSELECT | TVS_SHOWSELALWAYS | TVS_TRACKSELECT | TVS_NOHSCROLL,
+            WS_TABSTOP.0
+                | TVS_FULLROWSELECT
+                | TVS_HASBUTTONS
+                | TVS_LINESATROOT
+                | TVS_SHOWSELALWAYS
+                | TVS_TRACKSELECT
+                | TVS_NOHSCROLL,
             edge,
             ID_PLACES,
         )?,
@@ -245,17 +262,21 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
                 | LVS_OWNERDATA
                 | LVS_SHOWSELALWAYS
                 | LVS_EDITLABELS
+                | LVS_AUTOARRANGE
                 | LVS_SHAREIMAGELISTS,
             edge,
             ID_LIST,
         )?,
+        preview: make(preview::CLASS, w!(""), WS_CLIPCHILDREN.0, edge, ID_PREVIEW)?,
         status: make(STATUSCLASSNAMEW, w!(""), SBARS_SIZEGRIP, none, ID_STATUS)?,
         // SAFETY: chổi sống tới khi app thoát.
         yellow: unsafe { CreateSolidBrush(YELLOW) },
+        side: 210,
         dpi: 96,
         ..Default::default()
     };
     crumbs::prepare(ui.crumbs);
+    preview::prepare(ui.preview, instance);
     // SAFETY: các cửa sổ vừa tạo; chuỗi tĩnh.
     unsafe {
         let _ = ShowWindow(ui.address, SW_HIDE);
@@ -282,30 +303,6 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
         super::list::CALLBACK_STATES as usize,
         0,
     );
-    for (index, (name, format)) in [
-        (w!("Tên"), LVCFMT_LEFT),
-        (w!("Ngày sửa"), LVCFMT_LEFT),
-        (w!("Loại"), LVCFMT_LEFT),
-        (w!("Cỡ"), LVCFMT_RIGHT),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let column = LVCOLUMNW {
-            mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT | LVCF_SUBITEM,
-            fmt: *format,
-            cx: 100,
-            pszText: PWSTR(name.0.cast_mut()),
-            iSubItem: index as i32,
-            ..Default::default()
-        };
-        send(
-            ui.list,
-            LVM_INSERTCOLUMNW,
-            index,
-            &raw const column as isize,
-        );
-    }
     theme::start(ui);
     Ok(ui)
 }
@@ -342,27 +339,15 @@ pub fn on_screen(x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32
     )
 }
 
-/// Số của cột "Nằm trong", sau bốn cột luôn có.
-pub const PLACE: usize = 4;
-
-fn header_of(list: HWND) -> HWND {
-    HWND(send(list, LVM_GETHEADER, 0, 0) as *mut _)
-}
-fn has_place(list: HWND) -> bool {
-    send(header_of(list), HDM_GETITEMCOUNT, 0, 0) > PLACE as isize
-}
-/// Số của cột ở một vị trí; ngược lại với `Ui::position`.
-pub fn field_at(list: HWND, position: i32) -> usize {
-    match position {
-        ..=0 => 0,
-        1 if has_place(list) => PLACE,
-        _ => position as usize - usize::from(has_place(list)),
-    }
-}
-
 impl Ui {
-    fn scale(&self, value: i32) -> i32 {
+    pub fn font(&self) -> HFONT {
+        self.font
+    }
+    pub fn scale(&self, value: i32) -> i32 {
         value * self.dpi / 96
+    }
+    pub fn unscale(&self, value: i32) -> i32 {
+        value * 96 / self.dpi
     }
 
     pub fn set_dpi(&mut self, dpi: i32) {
@@ -391,10 +376,12 @@ impl Ui {
             self.crumbs,
             self.address,
             self.filter,
+            self.find,
             self.menu,
             self.banner,
             self.places,
             self.list,
+            self.preview,
             self.status,
         ] {
             send(control, WM_SETFONT, self.font.0 as usize, 1);
@@ -405,83 +392,6 @@ impl Ui {
         }
         let padding = self.scale(12) | self.scale(4) << 16;
         send(self.tabs, TCM_SETPADDING, 0, padding as isize);
-    }
-
-    pub fn change_dpi(&mut self, dpi: i32) {
-        let columns = self.columns();
-        self.set_dpi(dpi);
-        self.set_columns(columns);
-    }
-
-    /// Độ rộng cột tính theo màn hình 96 dpi.
-    pub fn columns(&self) -> [i32; 4] {
-        [0, 1, 2, 3].map(|index| {
-            send(self.list, LVM_GETCOLUMNWIDTH, self.position(index), 0) as i32 * 96 / self.dpi
-        })
-    }
-    pub fn set_columns(&self, widths: [i32; 4]) {
-        for (index, width) in widths.into_iter().enumerate() {
-            send(
-                self.list,
-                LVM_SETCOLUMNWIDTH,
-                self.position(index),
-                self.scale(width) as isize,
-            );
-        }
-    }
-
-    /// Vị trí của cột tên, ngày, loại, cỡ (0 tới 3) khi có thể có cột "Nằm trong" đứng thứ hai.
-    fn position(&self, field: usize) -> usize {
-        field + usize::from(field > 0 && has_place(self.list))
-    }
-    /// Cột "Nằm trong", chỉ có khi đang tìm trong thư mục con.
-    pub fn show_place_column(&self, shown: bool) {
-        if shown == has_place(self.list) {
-            return;
-        }
-        if shown {
-            let column = LVCOLUMNW {
-                mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT | LVCF_SUBITEM,
-                fmt: LVCFMT_LEFT,
-                cx: self.scale(260),
-                pszText: PWSTR(w!("Nằm trong").0.cast_mut()),
-                iSubItem: 1,
-                ..Default::default()
-            };
-            send(self.list, LVM_INSERTCOLUMNW, 1, &raw const column as isize);
-        } else {
-            send(self.list, LVM_DELETECOLUMN, 1, 0);
-        }
-        self.repaint_list();
-    }
-
-    pub fn set_icons(&self, size: IconSize) {
-        let list = icons::list_of(size);
-        send(self.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, list.0);
-        // SAFETY: control còn sống. Xóa cả nền vì dòng đã đổi chiều cao.
-        let _ = unsafe { InvalidateRect(Some(self.list), None, true) };
-    }
-
-    /// Mũi tên ở đầu cột đang sắp xếp.
-    pub fn set_sort(&self, sort: Sort) {
-        let header = header_of(self.list);
-        for field in 0..4 {
-            let index = self.position(field);
-            let mut item = HDITEMW {
-                mask: HDI_FORMAT,
-                ..Default::default()
-            };
-            send(header, HDM_GETITEMW, index, &raw mut item as isize);
-            item.fmt.0 &= !(HDF_SORTUP.0 | HDF_SORTDOWN.0);
-            if field == sort.column as usize {
-                item.fmt.0 |= if sort.descending {
-                    HDF_SORTDOWN.0
-                } else {
-                    HDF_SORTUP.0
-                };
-            }
-            send(header, HDM_SETITEMW, index, &raw const item as isize);
-        }
     }
 
     pub fn layout(&self) {
@@ -499,16 +409,17 @@ impl Ui {
             place(self.tabs, gap, gap, width - 2 * gap, tabs);
             let mut y = gap + tabs + gap;
             let square = row + self.scale(4);
-            let (filter, menu) = (self.scale(200), self.scale(76));
+            let (filter, find, menu) = (self.scale(180), self.scale(64), self.scale(76));
             place(self.back, gap, y, square, row);
             place(self.forward, gap + square, y, square, row);
             place(self.up, gap + 2 * square, y, square, row);
             let left = 2 * gap + 3 * square;
-            let right = width - gap - menu - gap - filter;
+            let right = width - gap - menu - gap - find - filter;
             place(self.address, left, y, right - gap - left, row);
             place(self.crumbs, left, y, right - gap - left, row);
             crumbs::fit(self.crumbs);
             place(self.filter, right, y, filter, row);
+            place(self.find, right + filter, y, find, row);
             place(self.menu, width - gap - menu, y, menu, row);
             y += row + gap;
             let _ = ShowWindow(self.banner, if self.has_banner { SW_SHOW } else { SW_HIDE });
@@ -518,9 +429,22 @@ impl Ui {
             }
             let bar = row;
             place(self.status, 0, height - bar, width, bar);
-            let side = self.scale(210);
-            place(self.places, 0, y, side, height - bar - y);
-            place(self.list, side, y, width - side, height - bar - y);
+            let high = height - bar - y;
+            let [side, end] = self.edges(width);
+            let split = self.scale(GAP);
+            place(self.places, 0, y, side, high);
+            place(self.list, side + split, y, end - side - split, high);
+            let _ = ShowWindow(
+                self.preview,
+                if self.preview_side > 0 {
+                    SW_SHOW
+                } else {
+                    SW_HIDE
+                },
+            );
+            if self.preview_side > 0 {
+                place(self.preview, end + split, y, width - end - split, high);
+            }
             let parts = [width / 3, -1];
             send(
                 self.status,
@@ -529,6 +453,17 @@ impl Ui {
                 parts.as_ptr() as isize,
             );
         }
+    }
+
+    /// Mép phải của cột trái và của danh sách. Danh sách luôn còn chỗ để đọc được tên file.
+    pub fn edges(&self, width: i32) -> [i32; 2] {
+        let least = self.scale(220);
+        let side = self.scale(self.side).min((width - least).max(0));
+        if self.preview_side == 0 {
+            return [side, width];
+        }
+        let end = width - self.scale(GAP) - self.scale(self.preview_side);
+        [side, end.max(side + least).min(width)]
     }
 
     pub fn set_status(&self, left: &str, right: &str) {
@@ -553,13 +488,18 @@ impl Ui {
     }
 
     pub fn set_address(&self, folder: &Path) {
-        set_text(self.address, &folder.to_string_lossy());
+        let title = place::title(folder);
+        if place::is_virtual(folder) {
+            set_text(self.address, &title);
+        } else {
+            set_text(self.address, &folder.to_string_lossy());
+        }
         crumbs::show(self.crumbs, folder);
-        let title = match folder.file_name() {
-            Some(name) => format!("{} - QCfile", name.to_string_lossy()),
-            None => format!("{} - QCfile", folder.display()),
-        };
-        set_text(self.window, &title);
+        set_text(self.window, &format!("{title} - QCfile"));
+    }
+    /// Nút điều kiện có dấu chấm khi đang có điều kiện.
+    pub fn show_finding(&self, active: bool) {
+        set_text(self.find, if active { "Lọc ●" } else { "Lọc ▾" });
     }
     /// Đổi giữa ô gõ đường dẫn và dãy thư mục.
     pub fn show_address_box(&self, typing: bool) {

@@ -10,7 +10,7 @@ use std::{
 use windows::Win32::Foundation::E_ABORT;
 
 use super::{
-    Ask, Forever, Job, Report, Target, Why, gate,
+    Ask, Forever, Job, Report, Target, Why, bin, gate, many,
     own::Journal,
     shell::{Shell, WAITS, is_locked, is_passing, rename},
     transfer, undo, unzip, zip,
@@ -60,6 +60,10 @@ impl<A: Ask> Engine<A> {
         match job {
             Job::NewFolder(parent) => self.new_folder(&parent),
             Job::Rename(target, name) => self.rename(&target, &name),
+            Job::RenameMany(changes) => many::rename(self, &changes),
+            Job::Restore(paths) => bin::restore(self, &paths),
+            Job::EraseBinned(paths) => bin::erase(self, &paths),
+            Job::EmptyBin => bin::empty(self),
             Job::Recycle(targets) => self.recycle(&targets),
             Job::DeleteForever(targets) => self.delete_forever(&targets),
             Job::Copy(items, folder) => transfer::run(self, &items, &folder, false),
@@ -387,7 +391,7 @@ impl<A: Ask> Engine<A> {
     }
 
     /// Mục vẫn đúng là mục người dùng đã chọn. `strict` so cả cỡ và ngày sửa của file.
-    fn unchanged(&self, target: &Target, strict: bool) -> Result<PathBuf, String> {
+    pub(super) fn unchanged(&self, target: &Target, strict: bool) -> Result<PathBuf, String> {
         let path = gate::change(&self.rules, &target.path)?;
         let info = fs::symlink_metadata(verbatim(&path)).map_err(|e| explain_io(&e))?;
         let same = info.creation_time() == target.created
