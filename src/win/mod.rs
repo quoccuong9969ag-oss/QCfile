@@ -138,7 +138,7 @@ pub fn explain(code: HRESULT) -> String {
         0x8027_0002 => "cần quyền quản trị",
         0x8027_0000 | 0x8027_0001 | 0x8000_4004 | 0x8007_04C7 => "đã dừng",
         0x8007_0570 | 0x8007_0017 => "file hoặc ổ đĩa bị hỏng",
-        0x8007_0015 => "ổ đĩa chưa sẵn sàng",
+        0x8007_0015 | 0x8007_01B1 | 0x8007_048F => "ổ đĩa đã bị rút ra hoặc chưa sẵn sàng",
         0x8007_045D | 0x8007_001D | 0x8007_001E | 0x8007_001F | 0x8007_0079 => {
             "ổ đĩa không trả lời đúng, hãy kiểm tra dây cắm hoặc sức khỏe ổ"
         }
