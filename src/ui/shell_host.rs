@@ -386,13 +386,13 @@ fn tidy(menu: HMENU, shell: &IContextMenu, place: i32, added: i32, shape: Shape)
     };
     // Thuộc tính của nhiều mục thì chỉ Windows làm được.
     let keeps_properties = shape.has(Shape::ANY) && !shape.has(Shape::ONE);
+    let mut has_open_with = false;
     for index in (place..place + added).rev() {
         let Some(info) = info(index).filter(|info| (FIRST..=LAST).contains(&info.wID)) else {
             continue;
         };
         if is_open_with(menu, shell, index, &info) {
-            // SAFETY: menu còn sống. Windows có mục này đầy đủ hơn, hiện sẵn các app mở được.
-            let _ = unsafe { DeleteMenu(menu, Command::OpenWith.id() as u32, MF_BYCOMMAND) };
+            has_open_with = true;
             continue;
         }
         if info.fType.contains(MFT_SEPARATOR) || !info.hSubMenu.is_invalid() {
@@ -402,6 +402,11 @@ fn tidy(menu: HMENU, shell: &IContextMenu, place: i32, added: i32, shape: Shape)
         if OURS.contains(&verb.as_str()) || (verb == "properties" && !keeps_properties) {
             remove(index);
         }
+    }
+    // Sau vòng lặp mới bỏ, vì mục này đứng trước nên bỏ nó thì các vị trí trên bị lệch.
+    if has_open_with {
+        // SAFETY: menu còn sống. Mục của Windows đầy đủ hơn, hiện sẵn các app mở được.
+        let _ = unsafe { DeleteMenu(menu, Command::OpenWith.id() as u32, MF_BYCOMMAND) };
     }
     let mut after_line = true;
     let mut index = 0;
