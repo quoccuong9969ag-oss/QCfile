@@ -251,6 +251,9 @@ pub fn toggle_sandbox(ui: Ui) {
 
 pub fn focus_input(ui: Ui, input: HWND) {
     use windows::Win32::UI::Controls::EM_SETSEL;
+    if input == ui.address {
+        ui.show_address_box(true);
+    }
     ui.focus(input);
     send(input, EM_SETSEL, 0, -1);
 }

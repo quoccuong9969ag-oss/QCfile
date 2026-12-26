@@ -11,11 +11,11 @@ use windows::{
                 VK_F2, VK_F5, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, EN_CHANGE, GetClientRect, GetCursorPos,
-                GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-                MSG, SetMenuDefaultItem, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
-                TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, WM_KEYDOWN, WM_MBUTTONUP,
-                WM_SYSKEYDOWN,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, EN_CHANGE, EN_KILLFOCUS, GetClientRect,
+                GetCursorPos, GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
+                MF_STRING, MSG, PostMessageW, SetMenuDefaultItem, TPM_LEFTALIGN, TPM_RETURNCMD,
+                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu,
+                WM_KEYDOWN, WM_MBUTTONUP, WM_SYSKEYDOWN,
             },
         },
     },
@@ -23,9 +23,9 @@ use windows::{
 };
 
 use super::{
-    actions, clipboard,
-    controls::{ID_BANNER, ID_FILTER, Ui, send},
-    list, notify, places, with,
+    WM_ADDRESS_LEFT, actions, clipboard,
+    controls::{ID_ADDRESS, ID_BANNER, ID_FILTER, Ui, send},
+    crumbs, list, notify, places, with,
 };
 
 macro_rules! commands {
@@ -135,10 +135,18 @@ pub fn shortcut(ui: Ui, message: &MSG) -> bool {
 }
 
 /// WM_COMMAND: nút bấm, dải chế độ thử, ô lọc.
-pub fn command_message(wparam: WPARAM, _: LPARAM) {
+pub fn command_message(window: HWND, wparam: WPARAM) {
     let (id, code) = (wparam.0 & 0xFFFF, (wparam.0 >> 16) as u32);
     if id == ID_FILTER && code == EN_CHANGE {
         actions::filter_changed();
+    } else if id == ID_ADDRESS && code == EN_KILLFOCUS {
+        // Con trỏ gõ rời đi trong lúc `APP` có thể đang được mượn: để lượt tin sau xử lý.
+        // SAFETY: gửi tới cửa sổ của luồng này.
+        let _ = unsafe { PostMessageW(Some(window), WM_ADDRESS_LEFT, WPARAM(0), LPARAM(0)) };
+    } else if code == 0 && crumbs::is_crumb(id) {
+        if let Some(ui) = actions::ui() {
+            crumbs::clicked(ui, id);
+        }
     } else if id == ID_BANNER && code == 0 {
         actions::run(Command::PickSandbox);
     } else if code == 0

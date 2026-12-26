@@ -137,14 +137,26 @@ pub fn explain(code: HRESULT) -> String {
         0x8027_000D => "file quá lớn với kiểu định dạng của ổ đích",
         0x8027_0002 => "cần quyền quản trị",
         0x8027_0000 | 0x8027_0001 | 0x8000_4004 | 0x8007_04C7 => "đã dừng",
-        0x8007_0570 => "file hoặc ổ đĩa bị hỏng",
+        0x8007_0570 | 0x8007_0017 => "file hoặc ổ đĩa bị hỏng",
+        0x8007_0015 => "ổ đĩa chưa sẵn sàng",
+        0x8007_045D | 0x8007_001D | 0x8007_001E | 0x8007_001F | 0x8007_0079 => {
+            "ổ đĩa không trả lời đúng, hãy kiểm tra dây cắm hoặc sức khỏe ổ"
+        }
+        0x8007_0035 | 0x8007_0033 | 0x8007_0040 | 0x8007_0043 | 0x8007_04CF => {
+            "không nối được tới máy hoặc ổ mạng"
+        }
+        0x8007_052E => "sai tên hoặc mật khẩu của ổ mạng",
+        0x8007_007B | 0x8007_010B => "tên hoặc đường dẫn không hợp lệ",
+        0x8007_00CE => "đường dẫn quá dài",
+        0x8007_0091 => "thư mục không trống",
+        0x8007_04C8 => "đang được app khác dùng",
         _ => {
             let message = code.message();
             let message = message.trim().trim_end_matches('.');
             return if message.is_empty() {
-                format!("lỗi {:#010x}", code.0)
+                format!("Windows báo lỗi {:#010x}", code.0)
             } else {
-                format!("{message} ({:#010x})", code.0)
+                format!("Windows báo “{message}” ({:#010x})", code.0)
             };
         }
     };

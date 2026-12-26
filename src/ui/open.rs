@@ -8,21 +8,25 @@ use std::{
 use windows::{
     Win32::{
         Foundation::HWND,
-        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize, IPersistFile, STGM_READ,
+        },
         UI::{
             Shell::{
-                OAIF_EXEC, OPENASINFO, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
-                SHOpenWithDialog, ShellExecuteExW,
+                IShellLinkW, OAIF_EXEC, OPENASINFO, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
+                SHELLEXECUTEINFOW, SHOpenWithDialog, ShellExecuteExW, ShellLink,
             },
             WindowsAndMessaging::{
                 DispatchMessageW, GetMessageW, KillTimer, MSG, SW_SHOWNORMAL, SetTimer, WM_TIMER,
             },
         },
     },
-    core::{HSTRING, PCWSTR},
+    core::{HSTRING, Interface, PCWSTR},
 };
 
-use super::worker::Mailbox;
+use super::{Event, worker::Mailbox};
+use crate::win::from_wide;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum How {
@@ -37,12 +41,34 @@ pub fn open(mail: Mailbox, path: PathBuf, how: How) {
         .spawn(move || {
             // SAFETY: bật COM cho luồng này, tắt lại trước khi luồng kết thúc.
             let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-            run(mail.window(), &path, how);
+            match folder_behind(&path).filter(|_| how == How::Default) {
+                Some(folder) => mail.send(Event::Folder(folder)),
+                None => run(mail.window(), &path, how),
+            }
             if com {
                 // SAFETY: đi cặp với lần bật thành công.
                 unsafe { CoUninitialize() };
             }
         });
+}
+
+/// Lối tắt `.lnk` dẫn tới thư mục còn mở được thì trả về thư mục đó. Chỉ đọc đường dẫn ghi trong
+/// lối tắt, không nhờ Windows đi tìm đích đã mất.
+fn folder_behind(path: &Path) -> Option<PathBuf> {
+    if !path.extension()?.eq_ignore_ascii_case("lnk") {
+        return None;
+    }
+    let mut buffer = [0u16; 1024];
+    // SAFETY: COM đã bật trên luồng này; chuỗi và bộ đệm sống tới hết lời gọi.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&HSTRING::from(path.as_os_str()), STGM_READ)
+            .ok()?;
+        link.GetPath(&mut buffer, std::ptr::null_mut(), 0).ok()?;
+    }
+    let folder = PathBuf::from(from_wide(&buffer));
+    (folder.is_absolute() && folder.is_dir()).then_some(folder)
 }
 
 fn run(owner: HWND, path: &Path, how: How) {

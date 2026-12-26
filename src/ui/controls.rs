@@ -13,16 +13,17 @@ use windows::{
         System::SystemServices::{SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_NOTIFY},
         UI::{
             Controls::{
-                EM_SETCUEBANNER, HDF_SORTDOWN, HDF_SORTUP, HDI_FORMAT, HDITEMW, HDM_GETITEMW,
-                HDM_SETITEMW, ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES,
-                ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LVCF_FMT,
-                LVCF_SUBITEM, LVCF_TEXT, LVCF_WIDTH, LVCFMT_LEFT, LVCFMT_RIGHT, LVCOLUMNW,
-                LVM_GETCOLUMNWIDTH, LVM_GETHEADER, LVM_INSERTCOLUMNW, LVM_SETCALLBACKMASK,
-                LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETIMAGELIST, LVS_EDITLABELS,
-                LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_OWNERDATA, LVS_REPORT,
-                LVS_SHAREIMAGELISTS, LVS_SHOWSELALWAYS, LVSIL_SMALL, SB_SETPARTS, SB_SETTEXTW,
-                SBARS_SIZEGRIP, STATUSCLASSNAMEW, SetWindowTheme, TCIF_TEXT, TCITEMW,
-                TCM_DELETEALLITEMS, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETPADDING, TCS_FOCUSNEVER,
+                CCS_NODIVIDER, CCS_NOPARENTALIGN, CCS_NORESIZE, EM_SETCUEBANNER, HDF_SORTDOWN,
+                HDF_SORTUP, HDI_FORMAT, HDITEMW, HDM_GETITEMW, HDM_SETITEMW, ICC_BAR_CLASSES,
+                ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX,
+                InitCommonControlsEx, LVCF_FMT, LVCF_SUBITEM, LVCF_TEXT, LVCF_WIDTH, LVCFMT_LEFT,
+                LVCFMT_RIGHT, LVCOLUMNW, LVM_GETCOLUMNWIDTH, LVM_GETHEADER, LVM_INSERTCOLUMNW,
+                LVM_SETCALLBACKMASK, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE,
+                LVM_SETIMAGELIST, LVS_EDITLABELS, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT,
+                LVS_OWNERDATA, LVS_REPORT, LVS_SHAREIMAGELISTS, LVS_SHOWSELALWAYS, LVSIL_SMALL,
+                SB_SETPARTS, SB_SETTEXTW, SBARS_SIZEGRIP, STATUSCLASSNAMEW, SetWindowTheme,
+                TBSTYLE_FLAT, TBSTYLE_LIST, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS,
+                TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETPADDING, TCS_FOCUSNEVER, TOOLBARCLASSNAMEW,
                 TVS_FULLROWSELECT, TVS_NOHSCROLL, TVS_SHOWSELALWAYS, TVS_TRACKSELECT, WC_BUTTONW,
                 WC_EDITW, WC_LISTVIEWW, WC_STATICW, WC_TABCONTROLW, WC_TREEVIEWW,
             },
@@ -42,10 +43,11 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 
-use super::{CLASS_NAME, TITLE, icons};
+use super::{CLASS_NAME, TITLE, crumbs, icons};
 use crate::{model::entry::Sort, win::from_wide};
 
 pub const ID_TABS: usize = 1;
+pub const ID_CRUMBS: usize = 4;
 pub const ID_ADDRESS: usize = 5;
 pub const ID_FILTER: usize = 6;
 pub const ID_BANNER: usize = 8;
@@ -61,6 +63,8 @@ pub struct Ui {
     pub back: HWND,
     pub forward: HWND,
     pub up: HWND,
+    /// Dãy thư mục bấm được; nằm chồng lên ô gõ `address`, mỗi lúc chỉ hiện một cái.
+    pub crumbs: HWND,
     pub address: HWND,
     pub filter: HWND,
     pub menu: HWND,
@@ -198,6 +202,13 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
             none,
             super::menus::Command::Up.id(),
         )?,
+        crumbs: make(
+            TOOLBARCLASSNAMEW,
+            w!(""),
+            TBSTYLE_FLAT | TBSTYLE_LIST | (CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_NODIVIDER) as u32,
+            none,
+            ID_CRUMBS,
+        )?,
         address: make(WC_EDITW, w!(""), input, edge, ID_ADDRESS)?,
         filter: make(WC_EDITW, w!(""), input, edge, ID_FILTER)?,
         menu: make(
@@ -239,8 +250,10 @@ pub fn create(window: HWND, instance: HINSTANCE) -> Result<Ui> {
         dpi: 96,
         ..Default::default()
     };
+    crumbs::prepare(ui.crumbs);
     // SAFETY: các cửa sổ vừa tạo; chuỗi tĩnh.
     unsafe {
+        let _ = ShowWindow(ui.address, SW_HIDE);
         let _ = SetWindowTheme(ui.list, w!("Explorer"), None);
         let _ = SetWindowTheme(ui.places, w!("Explorer"), None);
     }
@@ -356,6 +369,7 @@ impl Ui {
             self.back,
             self.forward,
             self.up,
+            self.crumbs,
             self.address,
             self.filter,
             self.menu,
@@ -439,6 +453,8 @@ impl Ui {
             let left = 2 * gap + 3 * square;
             let right = width - gap - menu - gap - filter;
             place(self.address, left, y, right - gap - left, row);
+            place(self.crumbs, left, y, right - gap - left, row);
+            crumbs::fit(self.crumbs);
             place(self.filter, right, y, filter, row);
             place(self.menu, width - gap - menu, y, menu, row);
             y += row + gap;
@@ -485,11 +501,25 @@ impl Ui {
 
     pub fn set_address(&self, folder: &Path) {
         set_text(self.address, &folder.to_string_lossy());
+        crumbs::show(self.crumbs, folder);
         let title = match folder.file_name() {
             Some(name) => format!("{} - QCfile", name.to_string_lossy()),
             None => format!("{} - QCfile", folder.display()),
         };
         set_text(self.window, &title);
+    }
+    /// Đổi giữa ô gõ đường dẫn và dãy thư mục.
+    pub fn show_address_box(&self, typing: bool) {
+        let (shown, hidden) = if typing {
+            (self.address, self.crumbs)
+        } else {
+            (self.crumbs, self.address)
+        };
+        // SAFETY: hai control còn sống.
+        unsafe {
+            let _ = ShowWindow(hidden, SW_HIDE);
+            let _ = ShowWindow(shown, SW_SHOW);
+        }
     }
     pub fn set_filter(&self, text: &str) {
         set_text(self.filter, text);

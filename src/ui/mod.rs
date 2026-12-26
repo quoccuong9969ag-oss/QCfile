@@ -4,6 +4,7 @@ mod actions;
 mod app;
 mod clipboard;
 mod controls;
+mod crumbs;
 mod dialogs;
 mod icons;
 mod list;
@@ -19,7 +20,7 @@ use std::{
     cell::{Cell, RefCell},
     env,
     ffi::OsString,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::mpsc::Receiver,
 };
@@ -76,6 +77,8 @@ const WM_SELECT_STEM: u32 = WM_APP + 3;
 
 /// Ô đổi tên vừa đóng, có tên mới.
 const WM_RENAME: u32 = WM_APP + 4;
+/// Ô gõ đường dẫn vừa mất con trỏ gõ.
+const WM_ADDRESS_LEFT: u32 = WM_APP + 5;
 
 /// Tin từ các luồng khác.
 pub enum Event {
@@ -90,6 +93,8 @@ pub enum Event {
     Changed(u64),
     Icon(PathBuf, i32),
     Drives(Vec<volume::Drive>),
+    /// Lối tắt vừa mở dẫn tới thư mục này.
+    Folder(PathBuf),
     Progress(String),
     Done {
         report: Report,
@@ -186,9 +191,12 @@ pub fn run() -> Result<()> {
     }
     // SAFETY: bật COM kiểu STA cho luồng giao diện; giữ tới khi app thoát.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    let mut settings = own::settings_file()
-        .and_then(|file| fs::read_to_string(file).ok())
-        .map_or_else(Settings::default, |text| Settings::parse(&text));
+    let mut settings = match own::settings_file().map(fs::read_to_string) {
+        Some(Ok(text)) => Settings::parse(&text),
+        // Có file mà không đọc được: như file hỏng, bật chế độ thử.
+        Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => Settings::parse(""),
+        _ => Settings::default(),
+    };
     if let Some(path) = asked {
         settings.active = settings.tabs.len();
         settings.tabs.push(path);
@@ -320,6 +328,9 @@ fn drain() {
                     app.show_places();
                 });
             }
+            Event::Folder(path) => {
+                with(|app| app.go(path));
+            }
             Event::Progress(text) => {
                 with(|app| app.say(text));
             }
@@ -406,7 +417,17 @@ extern "system" fn window_proc(
                 }
             }
             WM_RENAME => notify::finish_rename(),
-            WM_COMMAND => menus::command_message(wparam, lparam),
+            WM_ADDRESS_LEFT => {
+                // Chuyển sang app khác thì giữ ô đang gõ dở.
+                let focus = GetFocus();
+                with(|app| {
+                    if !focus.is_invalid() && focus != app.ui.address {
+                        app.ui.set_address(&app.folder());
+                        app.ui.show_address_box(false);
+                    }
+                });
+            }
+            WM_COMMAND => menus::command_message(window, wparam),
             WM_NOTIFY => {
                 let header = &*(lparam.0 as *const NMHDR);
                 if let Some(result) = notify::notify(header, lparam) {

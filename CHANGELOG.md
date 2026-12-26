@@ -1,5 +1,15 @@
 # Nhật ký thay đổi
 
+## 1.0.0
+
+- **Chế độ thử tắt sẵn** khi cài mới: app sửa được file ở mọi nơi, trừ thư mục của Windows và Program Files. Đang dùng 0.8.0 thì giữ nguyên như bạn đang đặt.
+- Thanh địa chỉ thành dãy thư mục bấm được. Bấm chỗ trống hoặc Ctrl+L để gõ đường dẫn.
+- Lối tắt tới thư mục mở ngay trong QCfile, không bật File Explorer.
+- Thêm lời giải thích tiếng Việt cho các lỗi ổ đĩa, ổ mạng, đường dẫn.
+- File cài đặt bị hỏng thì tự bật chế độ thử.
+
+Chưa thử trên Windows 10, USB thật, ổ mạng thật, OneDrive và máy yếu. Chưa có: kéo thả, hình thu nhỏ, menu chuột phải của Windows, tìm trong thư mục con.
+
 ## 0.8.0
 
 Bản dùng được đầu tiên. **Chế độ thử bật sẵn:** app xem được mọi thư mục nhưng chỉ sửa được trong một thư mục thử do bạn chọn.
