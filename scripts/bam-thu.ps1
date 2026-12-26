@@ -10,6 +10,7 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint index, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuStringW(IntPtr menu, uint index, StringBuilder text, int size, uint flags);
     public static string[] Items(IntPtr menu) {
@@ -307,7 +308,15 @@ try {
     function Pick([string]$Name) {
         $at = [array]::FindIndex($script:items, [Predicate[string]] { param($text) $text -like $Name })
         if ($at -lt 0) { throw "Menu không có $Name" }
-        1..@($script:items[0..$at] | Where-Object { $_ }).Count | ForEach-Object { Tap @(40) }
+        Move-To $script:menu $at
+    }
+    # Bấm mũi tên xuống tới khi đúng mục đó sáng lên.
+    function Move-To([IntPtr]$Menu, [int]$At) {
+        foreach ($step in 1..60) {
+            if ([Win]::GetMenuState($Menu, $At, 0x400) -band 0x80) { return }
+            Tap @(40)
+        }
+        throw "Không tới được mục thứ $At của menu"
     }
     function Only-Main { @(Get-Process qcfile).Count -eq 1 }
     Open $right
@@ -358,12 +367,12 @@ try {
     Tap @(39)
     Start-Sleep -Milliseconds 500
     $at = [array]::IndexOf($items, "New >")
-    $items = [Win]::Items([Win]::GetSubMenu($menu, $at))
+    $sub = [Win]::GetSubMenu($menu, $at)
+    $items = [Win]::Items($sub)
     "ĐO | menu New: $($items -join ' | ')" | Out-Host
     $at = [array]::IndexOf($items, "Text Document")
     if ($at -lt 0) { throw "Menu New không có Text Document" }
-    # Mở menu con bằng phím thì mục đầu đã được chọn sẵn.
-    1..@($items[0..$at] | Where-Object { $_ }).Count | Select-Object -Skip 1 | ForEach-Object { Tap @(40) }
+    Move-To $sub $at
     Tap @($Enter)
     Wait-For "New tạo file mới" { @(Get-ChildItem $empty -Filter *.txt).Count -eq 1 }
     Wait-For "đóng menu New" { Only-Main }
