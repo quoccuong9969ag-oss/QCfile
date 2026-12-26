@@ -357,8 +357,18 @@ pub fn draw_crumbs(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
                 text.as_mut_ptr() as isize,
             );
             let hot = info.uItemState.0 & CDIS_HOT.0 != 0;
-            fill(info.hdc, &info.rc, if hot { HOT } else { WINDOW });
-            write(info.hdc, &text, info.rc, TEXT, DT_CENTER | DT_NOPREFIX);
+            // Nút thấp hơn thanh: lấy cả chiều cao để chữ ngang hàng với các nút bên cạnh.
+            let bar = client(header.hwndFrom);
+            let mut area = info.rc;
+            (area.top, area.bottom) = (bar.top, bar.bottom);
+            fill(info.hdc, &area, if hot { HOT } else { WINDOW });
+            let font = send(header.hwndFrom, WM_GETFONT, 0, 0);
+            // SAFETY: DC đang dùng để vẽ nút này; phông do thanh giữ. Trả lại phông cũ ngay sau đó.
+            unsafe {
+                let old = SelectObject(info.hdc, HGDIOBJ(font as *mut _));
+                write(info.hdc, &text, area, TEXT, DT_CENTER | DT_NOPREFIX);
+                SelectObject(info.hdc, old);
+            }
             Some(CDRF_SKIPDEFAULT as isize)
         }
         _ => Some(CDRF_DODEFAULT as isize),
