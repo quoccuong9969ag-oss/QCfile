@@ -6,6 +6,8 @@ mod clipboard;
 mod controls;
 mod crumbs;
 mod dialogs;
+mod drag;
+mod drop;
 mod icons;
 mod list;
 mod menus;
@@ -35,9 +37,9 @@ use windows::{
             ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
         },
         System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
+            Ole::OleInitialize,
             Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy},
             Threading::CreateMutexW,
         },
@@ -136,6 +138,9 @@ pub struct App {
     name_next: bool,
     /// Số việc đang làm hoặc đang chờ.
     busy: usize,
+    /// Số việc đã giao và đã xong từ lúc mở app. Việc nào giao trước xong trước.
+    submitted: u64,
+    finished: u64,
     closing: bool,
     undo: Option<String>,
     redo: Option<String>,
@@ -219,8 +224,8 @@ pub fn run() -> Result<()> {
     if hand_over(asked.as_deref()) {
         return Ok(());
     }
-    // SAFETY: bật COM kiểu STA cho luồng giao diện; giữ tới khi app thoát.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    // SAFETY: bật COM kiểu STA và kéo thả cho luồng giao diện; giữ tới khi app thoát.
+    let _ = unsafe { OleInitialize(None) };
     let mut settings = match own::settings_file().map(fs::read_to_string) {
         Some(Ok(text)) => Settings::parse(&text),
         // Có file mà không đọc được: như file hỏng, bật chế độ thử.
@@ -258,6 +263,8 @@ pub fn run() -> Result<()> {
             select_next: Vec::new(),
             name_next: false,
             busy: 0,
+            submitted: 0,
+            finished: 0,
             closing: false,
             undo: None,
             redo: None,
@@ -272,6 +279,7 @@ pub fn run() -> Result<()> {
             settings,
         }));
         with(|app| app.first_show());
+        drop::start(ui);
         message_loop(ui)
     }
 }
@@ -293,21 +301,26 @@ pub fn show_error(text: &str) {
 }
 
 fn message_loop(ui: Ui) -> Result<()> {
+    while next_message(ui)? {}
+    Ok(())
+}
+
+/// Chờ và xử lý một tin. `false` là app phải thoát.
+fn next_message(ui: Ui) -> Result<bool> {
     let mut message = MSG::default();
-    loop {
-        // SAFETY: `message` là biến cục bộ hợp lệ trong suốt vòng lặp.
-        unsafe {
-            match GetMessageW(&mut message, None, 0, 0).0 {
-                -1 => return Err(Error::from_thread()),
-                0 => return Ok(()),
-                _ if menus::shortcut(ui, &message) => {}
-                _ => {
-                    let _ = TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
+    // SAFETY: `message` là biến cục bộ hợp lệ trong suốt lời gọi.
+    unsafe {
+        match GetMessageW(&mut message, None, 0, 0).0 {
+            -1 => return Err(Error::from_thread()),
+            0 => return Ok(false),
+            _ if menus::shortcut(ui, &message) => {}
+            _ => {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
             }
         }
     }
+    Ok(true)
 }
 
 /// Xử lý tin của các luồng. Phần nào mở hộp thoại thì chạy sau khi đã thả `APP`.
@@ -386,6 +399,7 @@ fn drain() {
 fn done(report: Report, undo: Option<String>, redo: Option<String>, clipboard: u32) {
     let shown = with(|app| {
         app.busy = app.busy.saturating_sub(1);
+        app.finished += 1;
         if app.busy == 0 {
             // SAFETY: cửa sổ của luồng này; chưa đặt lý do nào thì hàm chỉ báo lỗi.
             let _ = unsafe { ShutdownBlockReasonDestroy(app.ui.window) };
@@ -418,6 +432,7 @@ fn done(report: Report, undo: Option<String>, redo: Option<String>, clipboard: u
     let Some((window, closing)) = shown else {
         return;
     };
+    drop::job_done();
     if !report.problems.is_empty() {
         const LIMIT: usize = 12;
         let mut text = report.problems[..report.problems.len().min(LIMIT)].join("\n");
@@ -603,6 +618,7 @@ extern "system" fn window_proc(
                 }
             }
             WM_DESTROY => {
+                drop::stop(window);
                 with(|app| app.stop_watch());
                 PostQuitMessage(0);
             }

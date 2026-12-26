@@ -74,7 +74,15 @@ jobs:
           $actual = (Get-Item "target/$env:TARGET/release/qcfile.exe").VersionInfo.FileVersion
           if ($actual -ne $expected) { throw "Lệch phiên bản: $actual, $expected" }
           if ($env:GITHUB_REF -like "refs/tags/*" -and $env:GITHUB_REF -ne "refs/tags/v$expected") { throw "Tag lệch phiên bản" }
+      - name: Kéo thả bằng chuột thật (chỉ trên máy ảo này)
+        timeout-minutes: 5
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ./scripts/keo-tha.ps1
       - name: Bấm thử như người dùng và đo tốc độ (chỉ trên máy ảo này)
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
         env:
           QCFILE_MAY_AO: "1"

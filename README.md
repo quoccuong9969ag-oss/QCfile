@@ -26,6 +26,7 @@ Giao diện sáng hay tối theo cài đặt của Windows.
 | Ctrl+L, Ctrl+F | Gõ đường dẫn (hoặc bấm chỗ trống trên thanh địa chỉ), tìm trong thư mục này và mọi thư mục con |
 | Ctrl + lăn chuột, Ctrl + và Ctrl − | Đổi cỡ icon |
 | Ctrl+C, Ctrl+X, Ctrl+V | Chép, cắt, dán |
+| Kéo thả | Cùng ổ thì chuyển, khác ổ thì chép; Ctrl để chép, Shift để chuyển, Esc để hủy, nút phải để chọn |
 | F2, Ctrl+Shift+N | Đổi tên, thư mục mới |
 | Delete | Vào Thùng rác |
 | Shift+Delete | Xóa hẳn, có hỏi lại |

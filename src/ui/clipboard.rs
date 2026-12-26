@@ -126,13 +126,11 @@ pub fn has_files() -> bool {
     unsafe { IsClipboardFormatAvailable(CF_HDROP.0.into()) }.is_ok()
 }
 
-pub fn files(window: HWND) -> Option<Files> {
-    let _open = Open::new(window)?;
-    // SAFETY: handle clipboard còn hợp lệ trong lúc clipboard đang mở; độ dài hỏi trước khi đọc.
+/// Các đường dẫn trong một danh sách file của Windows. `data` phải còn sống.
+pub fn paths_in(data: HDROP) -> Vec<PathBuf> {
+    // SAFETY: nơi gọi giữ `data` sống; độ dài hỏi trước khi đọc.
     unsafe {
-        let data = HDROP(GetClipboardData(CF_HDROP.0.into()).ok()?.0);
-        let count = DragQueryFileW(data, u32::MAX, None);
-        let paths = (0..count)
+        (0..DragQueryFileW(data, u32::MAX, None))
             .map(|index| {
                 let length = DragQueryFileW(data, index, None) as usize;
                 let mut buffer = vec![0; length + 1];
@@ -140,7 +138,15 @@ pub fn files(window: HWND) -> Option<Files> {
                 PathBuf::from(OsString::from_wide(&buffer[..length]))
             })
             .filter(|path| path.is_absolute())
-            .collect();
+            .collect()
+    }
+}
+
+pub fn files(window: HWND) -> Option<Files> {
+    let _open = Open::new(window)?;
+    // SAFETY: handle clipboard còn hợp lệ trong lúc clipboard đang mở; độ dài hỏi trước khi đọc.
+    unsafe {
+        let paths = paths_in(HDROP(GetClipboardData(CF_HDROP.0.into()).ok()?.0));
         let effect = GetClipboardData(drop_effect_format())
             .ok()
             .and_then(|data| {

@@ -7,12 +7,14 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+        Graphics::Gdi::ScreenToClient,
         UI::{
             Controls::{
                 BTNS_AUTOSIZE, BTNS_NOPREFIX, BTNS_SHOWTEXT, I_IMAGENONE, NMHDR, NMMOUSE,
-                TB_ADDBUTTONSW, TB_BUTTONCOUNT, TB_BUTTONSTRUCTSIZE, TB_DELETEBUTTON,
-                TB_GETITEMRECT, TB_SETBITMAPSIZE, TB_SETBUTTONSIZE, TBBUTTON, TBSTATE_ENABLED,
+                TB_ADDBUTTONSW, TB_BUTTONCOUNT, TB_BUTTONSTRUCTSIZE, TB_DELETEBUTTON, TB_GETBUTTON,
+                TB_GETITEMRECT, TB_HITTEST, TB_SETBITMAPSIZE, TB_SETBUTTONSIZE, TBBUTTON,
+                TBSTATE_ENABLED,
             },
             WindowsAndMessaging::{GetClientRect, PostMessageW, WM_COMMAND},
         },
@@ -110,6 +112,23 @@ fn fill(bar: HWND, levels: &[PathBuf], hidden: usize) {
 
 pub fn is_crumb(id: usize) -> bool {
     (FIRST..FIRST + DEEPEST).contains(&id)
+}
+
+/// Thư mục của nút ở một điểm trên màn hình.
+pub fn folder_at(bar: HWND, at: POINT) -> Option<PathBuf> {
+    let mut point = at;
+    // SAFETY: `point` là biến cục bộ.
+    let _ = unsafe { ScreenToClient(bar, &mut point) };
+    // Số âm là không trúng nút nào.
+    let index = send(bar, TB_HITTEST, 0, &raw mut point as isize);
+    let mut button = TBBUTTON::default();
+    if index < 0 || send(bar, TB_GETBUTTON, index as usize, &raw mut button as isize) == 0 {
+        return None;
+    }
+    let level = usize::try_from(button.idCommand).ok()?.checked_sub(FIRST)?;
+    levels(&FOLDER.with_borrow(PathBuf::clone))
+        .into_iter()
+        .nth(level)
 }
 
 /// Bấm một nút trong dãy.

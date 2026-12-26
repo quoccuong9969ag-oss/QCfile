@@ -9,14 +9,15 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Graphics::Gdi::ScreenToClient,
     UI::{
         Controls::{
-            EM_SETSEL, LIST_VIEW_ITEM_STATE_FLAGS, LVIF_IMAGE, LVIF_STATE, LVIF_TEXT, LVIS_CUT,
-            LVIS_FOCUSED, LVIS_OVERLAYMASK, LVIS_SELECTED, LVITEMW, LVM_EDITLABELW,
-            LVM_ENSUREVISIBLE, LVM_GETEDITCONTROL, LVM_GETNEXTITEM, LVM_REDRAWITEMS,
-            LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_FOCUSED, LVNI_SELECTED, NMLVDISPINFOW,
-            NMLVFINDITEMW,
+            EM_SETSEL, LIST_VIEW_ITEM_STATE_FLAGS, LVHITTESTINFO, LVIF_IMAGE, LVIF_STATE,
+            LVIF_TEXT, LVIS_CUT, LVIS_DROPHILITED, LVIS_FOCUSED, LVIS_OVERLAYMASK, LVIS_SELECTED,
+            LVITEMW, LVM_EDITLABELW, LVM_ENSUREVISIBLE, LVM_GETEDITCONTROL, LVM_GETNEXTITEM,
+            LVM_HITTEST, LVM_REDRAWITEMS, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_FOCUSED,
+            LVNI_SELECTED, NMLVDISPINFOW, NMLVFINDITEMW,
         },
         WindowsAndMessaging::{PostMessageW, WM_SETREDRAW},
     },
@@ -38,7 +39,7 @@ use crate::{
 };
 
 /// Các trạng thái mà ListView phải hỏi lại, thay vì tự nhớ.
-pub const CALLBACK_STATES: u32 = LVIS_CUT.0 | LVIS_OVERLAYMASK.0;
+pub const CALLBACK_STATES: u32 = LVIS_CUT.0 | LVIS_OVERLAYMASK.0 | LVIS_DROPHILITED.0;
 
 const BOTH: LIST_VIEW_ITEM_STATE_FLAGS =
     LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0);
@@ -107,6 +108,8 @@ thread_local! {
     // Không gửi thông điệp nào tới ListView trong lúc đang mượn `LIST`.
     static LIST: RefCell<Model> = RefCell::new(Model::default());
     static SELECTION_SENT: Cell<bool> = const { Cell::new(false) };
+    /// Dòng sáng lên vì đang kéo file ngang qua.
+    static DROP: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 fn read<T>(action: impl FnOnce(&Model) -> T) -> T {
@@ -360,6 +363,27 @@ pub fn set_icon(ui: Ui, path: &Path, icon: i32) {
     }
 }
 
+/// Dòng ở một điểm trên màn hình.
+pub fn row_at(ui: Ui, at: POINT) -> Option<usize> {
+    let mut info = LVHITTESTINFO {
+        pt: at,
+        ..Default::default()
+    };
+    // SAFETY: `info` là biến cục bộ.
+    let _ = unsafe { ScreenToClient(ui.list, &mut info.pt) };
+    usize::try_from(send(ui.list, LVM_HITTEST, 0, &raw mut info as isize)).ok()
+}
+
+/// Làm sáng dòng sẽ nhận file đang kéo.
+pub fn mark_drop(ui: Ui, row: Option<usize>) {
+    let old = DROP.replace(row);
+    if old != row {
+        for row in [old, row].into_iter().flatten() {
+            send(ui.list, LVM_REDRAWITEMS, row, row as isize);
+        }
+    }
+}
+
 pub fn selection_changed(window: HWND) {
     if !SELECTION_SENT.replace(true) {
         // SAFETY: gửi tới cửa sổ của chính luồng này.
@@ -393,6 +417,11 @@ pub fn fill(info: &mut NMLVDISPINFOW) {
                 if entry.is_hidden() { LVIS_CUT.0 } else { 0 }
                     | if entry.is_link() || entry.extension() == "lnk" {
                         link
+                    } else {
+                        0
+                    }
+                    | if DROP.get() == Some(row) {
+                        LVIS_DROPHILITED.0
                     } else {
                         0
                     },

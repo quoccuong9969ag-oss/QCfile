@@ -1,5 +1,16 @@
 # Nhật ký thay đổi
 
+## 1.4.0
+
+- Kéo thả file và thư mục, kéo được nhiều mục một lúc:
+  - trong QCfile: thả vào thư mục trong danh sách, thư mục ở cột trái, tab, hoặc một cấp trên thanh địa chỉ. Giữ chuột trên một tab chừng một giây thì tab đó mở ra;
+  - qua lại với File Explorer và app khác.
+- Như Explorer: cùng ổ thì chuyển, khác ổ thì chép. Giữ Ctrl để chép, giữ Shift để chuyển, Esc để hủy. Kéo bằng nút chuột phải thì hiện menu hỏi chép hay chuyển.
+- Cạnh con trỏ có chữ cho biết sẽ chép hay chuyển vào đâu; làm xong dòng trạng thái ghi lại và Ctrl+Z hoàn tác được. File kéo từ QCfile sang app khác thì app đó làm, nên Ctrl+Z của QCfile không hoàn tác được.
+- Trùng tên thì vẫn hỏi, không ghi đè. Thả lại đúng chỗ cũ thì không làm gì.
+
+Chưa có: kéo thả để tạo lối tắt (giữ Alt), nhận thư đính kèm kéo từ Outlook hay ảnh kéo từ trình duyệt (các thứ chưa phải file trên máy).
+
 ## 1.3.0
 
 - Menu chuột phải có thêm các mục của Windows và của phần mềm khác như trong Explorer: 7-Zip, Open with, Send to, Share, Create shortcut, New... Các mục này giữ nguyên tên theo ngôn ngữ của Windows. Giữ Shift khi bấm chuột phải để hiện thêm mục ít dùng.
