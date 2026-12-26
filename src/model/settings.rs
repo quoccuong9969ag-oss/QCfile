@@ -4,6 +4,29 @@ use std::path::PathBuf;
 
 use super::entry::{Column, Sort};
 
+/// Cỡ icon trong danh sách.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IconSize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+}
+
+impl IconSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+    const NAMES: [&str; 3] = ["nho", "vua", "lon"];
+
+    pub fn step(self, bigger: bool) -> Self {
+        let at = self as usize;
+        Self::ALL[if bigger {
+            (at + 1).min(2)
+        } else {
+            at.saturating_sub(1)
+        }]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub tabs: Vec<PathBuf>,
@@ -18,6 +41,7 @@ pub struct Settings {
     pub window: Option<[i32; 4]>,
     pub maximized: bool,
     pub columns: [i32; 4],
+    pub icons: IconSize,
 }
 
 impl Default for Settings {
@@ -33,6 +57,7 @@ impl Default for Settings {
             window: None,
             maximized: false,
             columns: [360, 130, 90, 90],
+            icons: IconSize::Small,
         }
     }
 }
@@ -64,6 +89,11 @@ impl Settings {
                 "hien-file-an" => settings.show_hidden = yes,
                 "che-do-thu" => settings.sandbox_on = yes,
                 "thu-muc-thu" => settings.sandbox = value.into(),
+                "co-icon" => {
+                    if let Some(at) = IconSize::NAMES.iter().position(|name| *name == value) {
+                        settings.icons = IconSize::ALL[at];
+                    }
+                }
                 "phong-to" => settings.maximized = yes,
                 "cua-so" => settings.window = numbers(value).filter(|w| w[2] > 0 && w[3] > 0),
                 "cot" => {
@@ -103,6 +133,7 @@ impl Settings {
         }
         line("phong-to", yes(self.maximized));
         line("cot", &list(self.columns));
+        line("co-icon", IconSize::NAMES[self.icons as usize]);
         out
     }
 }
@@ -132,6 +163,7 @@ mod tests {
             window: Some([-5, 0, 900, 600]),
             maximized: true,
             columns: [100, 200, 300, 400],
+            icons: IconSize::Large,
         };
         assert_eq!(Settings::parse(&settings.text()), settings);
     }

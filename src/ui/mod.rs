@@ -13,6 +13,7 @@ mod notify;
 mod open;
 mod opening;
 mod places;
+mod search;
 mod tabs;
 mod theme;
 mod worker;
@@ -59,7 +60,7 @@ use windows::{
 };
 
 use crate::{
-    list::watch::Watch,
+    list::{search::Part, watch::Watch},
     model::{entry::Entry, history::Tab, settings::Settings},
     ops::{Report, Target, own},
     win::{from_wide, known_folder, volume},
@@ -92,6 +93,11 @@ pub enum Event {
         millis: u128,
     },
     Changed(u64),
+    /// Kết quả tìm trong thư mục con.
+    Found {
+        run: u64,
+        part: Part,
+    },
     Icon(PathBuf, i32),
     Drives(Vec<volume::Drive>),
     /// Lối tắt vừa mở dẫn tới thư mục này.
@@ -134,6 +140,7 @@ pub struct App {
     /// Tên mới vừa gõ, chờ hỏi và làm.
     renaming: Option<(Target, String)>,
     stale: bool,
+    search: search::Search,
 }
 
 thread_local! {
@@ -244,6 +251,7 @@ pub fn run() -> Result<()> {
             editing: None,
             renaming: None,
             stale: false,
+            search: search::Search::default(),
             settings,
         }));
         with(|app| app.first_show());
@@ -324,6 +332,9 @@ fn drain() {
                     }
                 });
             }
+            Event::Found { run, part } => {
+                with(|app| app.found(run, part));
+            }
             Event::Icon(path, icon) => {
                 if let Some(ui) = with(|app| app.ui) {
                     list::set_icon(ui, &path, icon);
@@ -367,11 +378,12 @@ fn done(report: Report, undo: Option<String>, redo: Option<String>, clipboard: u
             clipboard::clear_if(app.ui.window, clipboard);
         }
         let folder = app.folder();
+        let is_deep = app.view().is_deep();
         app.select_next = report
             .created
             .iter()
-            .filter(|path| path.parent() == Some(&folder))
-            .filter_map(|path| Some(path.file_name()?.to_owned()))
+            .filter(|path| is_deep || path.parent() == Some(&folder))
+            .filter_map(|path| Some(path.strip_prefix(&folder).ok()?.as_os_str().to_owned()))
             .collect();
         if report.created.is_empty() {
             app.name_next = false;
@@ -379,6 +391,7 @@ fn done(report: Report, undo: Option<String>, redo: Option<String>, clipboard: u
         if !report.message.is_empty() {
             app.message = report.message.clone();
         }
+        app.search.again = true;
         app.refresh();
         app.find_drives();
         app.show_status();

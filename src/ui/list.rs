@@ -24,7 +24,7 @@ use windows::Win32::{
 
 use super::{
     WM_SELECTION,
-    controls::{Ui, send},
+    controls::{PLACE, Ui, field_at, send},
     icons,
 };
 use crate::{
@@ -43,6 +43,13 @@ pub const CALLBACK_STATES: u32 = LVIS_CUT.0 | LVIS_OVERLAYMASK.0;
 const BOTH: LIST_VIEW_ITEM_STATE_FLAGS =
     LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0);
 
+impl View {
+    /// Có tìm trong thư mục con không. Một chữ thì ra quá nhiều, nên chỉ lọc tại chỗ.
+    pub fn is_deep(&self) -> bool {
+        self.filter.trim().chars().count() >= 2
+    }
+}
+
 pub struct View {
     pub filter: String,
     pub show_hidden: bool,
@@ -52,7 +59,9 @@ pub struct View {
 #[derive(Default)]
 struct Model {
     folder: PathBuf,
+    /// Mục ngay trong thư mục, rồi tới kết quả tìm trong thư mục con từ vị trí `top` trở đi.
     entries: Vec<Entry>,
+    top: usize,
     /// Dòng đang hiện, là số thứ tự trong `entries`.
     rows: Vec<u32>,
     by_kind: HashMap<String, i32>,
@@ -184,14 +193,19 @@ pub fn totals(ui: Ui) -> (usize, usize, usize, u64) {
 pub fn show(ui: Ui, folder: &Path, entries: Vec<Entry>, view: &View, select: &[OsString]) {
     let same = read(|list| list.folder == folder);
     let keep = names_of(ui);
-    let rows = arrange(&entries, &view.filter, view.show_hidden, view.sort);
     LIST.with_borrow_mut(|list| {
+        let mut entries = entries;
+        let top = entries.len();
         if !same {
             list.own.clear();
+        } else if view.is_deep() {
+            // Kết quả trong thư mục con còn dùng được tới khi tìm lại xong.
+            entries.extend(list.entries.drain(list.top..));
         }
+        list.top = top;
+        list.rows = arrange(&entries, &view.filter, view.show_hidden, view.sort);
         list.folder = folder.to_owned();
         list.entries = entries;
-        list.rows = rows;
     });
     let chosen: HashSet<OsString> = select.iter().cloned().collect();
     match (chosen.is_empty(), same) {
@@ -201,11 +215,31 @@ pub fn show(ui: Ui, folder: &Path, entries: Vec<Entry>, view: &View, select: &[O
     }
 }
 
+/// Thay hoặc thêm kết quả tìm trong thư mục con, giữ các mục đang chọn.
+pub fn show_found(ui: Ui, found: Vec<Entry>, add: bool, view: &View, select: &[OsString]) {
+    let keep = names_of(ui);
+    LIST.with_borrow_mut(|list| {
+        if !add {
+            list.entries.truncate(list.top);
+        }
+        list.entries.extend(found);
+        list.rows = arrange(&list.entries, &view.filter, view.show_hidden, view.sort);
+    });
+    if select.is_empty() {
+        apply(ui, &keep.0, keep.1.as_ref(), false);
+    } else {
+        apply(ui, &select.iter().cloned().collect(), select.first(), true);
+    }
+}
+
 /// Sắp xếp hoặc lọc lại. Dòng bị lọc mất thì không còn được chọn, để lệnh xóa không trúng thứ
 /// người dùng không nhìn thấy.
 pub fn rearrange(ui: Ui, view: &View) {
     let keep = names_of(ui);
     LIST.with_borrow_mut(|list| {
+        if !view.is_deep() {
+            list.entries.truncate(list.top);
+        }
         list.rows = arrange(&list.entries, &view.filter, view.show_hidden, view.sort);
     });
     apply(ui, &keep.0, keep.1.as_ref(), true);
@@ -309,17 +343,14 @@ pub fn select_stem(ui: Ui, row: usize) {
     let Some((_, entry)) = at(row).filter(|_| !edit.is_invalid()) else {
         return;
     };
-    let name = entry.name.to_string_lossy();
+    let name = entry.title();
     let stem = names::split(&name, entry.is_dir()).0.encode_utf16().count();
     send(edit, EM_SETSEL, 0, stem as isize);
 }
 
 pub fn set_icon(ui: Ui, path: &Path, icon: i32) {
     let row = LIST.with_borrow_mut(|list| {
-        if path.parent() != Some(&list.folder) {
-            return None;
-        }
-        let name = path.file_name()?.to_owned();
+        let name = path.strip_prefix(&list.folder).ok()?.as_os_str().to_owned();
         let row = (0..list.rows.len()).find(|row| list.at(*row).is_some_and(|e| e.name == name));
         list.own.insert(name, Some(icon));
         row
@@ -341,6 +372,7 @@ pub fn selection_seen() {
 
 /// ListView hỏi nội dung một ô.
 pub fn fill(info: &mut NMLVDISPINFOW) {
+    let field = field_at(info.hdr.hwndFrom, info.item.iSubItem);
     let item = &mut info.item;
     let Ok(row) = usize::try_from(item.iItem) else {
         return;
@@ -367,8 +399,9 @@ pub fn fill(info: &mut NMLVDISPINFOW) {
             );
         }
         if item.mask.contains(LVIF_TEXT) && item.cchTextMax > 0 && !item.pszText.is_null() {
-            let text = match item.iSubItem {
-                0 => entry.name.to_string_lossy().into_owned(),
+            let text = match field {
+                0 => entry.title(),
+                PLACE => entry.place(),
                 1 => date(entry.modified),
                 2 if entry.is_cloud() => format!("{} (trên mạng)", entry.kind()),
                 2 => entry.kind(),

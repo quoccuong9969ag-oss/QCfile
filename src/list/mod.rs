@@ -1,5 +1,6 @@
 //! Đọc thư mục và theo dõi thay đổi. Chỉ đọc.
 
+pub mod search;
 pub mod tree;
 pub mod watch;
 

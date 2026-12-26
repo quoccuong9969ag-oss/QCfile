@@ -14,7 +14,8 @@ const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
 
 #[derive(Clone, Debug)]
 pub struct Entry {
-    /// Tên gốc, giữ nguyên cả ký tự lạ để thao tác không trúng nhầm file.
+    /// Tên gốc, giữ nguyên cả ký tự lạ để thao tác không trúng nhầm file. Kết quả tìm trong thư mục
+    /// con thì kèm đường đi từ thư mục đang xem: `2026\Tháng 1\a.pdf`.
     pub name: OsString,
     /// Tên đã bỏ dấu, để lọc và sắp xếp.
     pub key: String,
@@ -35,6 +36,25 @@ impl Entry {
             created,
             modified,
         }
+    }
+    /// Mục này khi nhìn từ một thư mục ở trên, cách nhau `inside`.
+    pub fn within(mut self, inside: &OsStr) -> Self {
+        let mut name = inside.to_owned();
+        name.push("\\");
+        name.push(&self.name);
+        self.name = name;
+        self
+    }
+    /// Tên để hiện, không kèm đường đi.
+    pub fn title(&self) -> String {
+        split_place(&self.name.to_string_lossy()).1.to_owned()
+    }
+    /// Thư mục con chứa mục này; rỗng là nằm ngay trong thư mục đang xem.
+    pub fn place(&self) -> String {
+        split_place(&self.name.to_string_lossy()).0.to_owned()
+    }
+    pub fn is_shown(&self, show_hidden: bool) -> bool {
+        !self.is_protected() && (show_hidden || !self.is_hidden())
     }
     pub fn is_dir(&self) -> bool {
         self.attributes & DIRECTORY != 0
@@ -74,9 +94,14 @@ impl Entry {
     }
 }
 
+fn split_place(name: &str) -> (&str, &str) {
+    name.rsplit_once('\\').unwrap_or(("", name))
+}
+
 /// Đuôi file viết thường, không có dấu chấm.
 pub fn extension(name: &OsStr) -> String {
     let name = name.to_string_lossy();
+    let name = split_place(&name).1;
     match name.rfind('.') {
         Some(at) if at > 0 => name[at + 1..].to_lowercase(),
         _ => String::new(),
@@ -108,9 +133,7 @@ pub fn arrange(entries: &[Entry], filter: &str, show_hidden: bool, sort: Sort) -
     let mut rows: Vec<u32> = (0..entries.len() as u32)
         .filter(|row| {
             let entry = &entries[*row as usize];
-            !entry.is_protected()
-                && (show_hidden || !entry.is_hidden())
-                && matches(&entry.key, &query)
+            entry.is_shown(show_hidden) && matches(&entry.key, &query)
         })
         .collect();
     let by_name = |a: &Entry, b: &Entry| natural(&a.key, &b.key).then_with(|| a.name.cmp(&b.name));
@@ -173,6 +196,22 @@ mod tests {
             shown(&list, "", false, size)[..3],
             ["Ảnh", "b2.txt", "b10.txt"]
         );
+    }
+
+    #[test]
+    fn ket_qua_trong_thu_muc_con() {
+        let found = entry("Hóa đơn.PDF", 0, 1).within(OsStr::new(r"v1.2\Tháng 1"));
+        assert_eq!(found.name, OsStr::new(r"v1.2\Tháng 1\Hóa đơn.PDF"));
+        assert_eq!(
+            (found.title(), found.place()),
+            ("Hóa đơn.PDF".into(), r"v1.2\Tháng 1".into())
+        );
+        assert_eq!(found.extension(), "pdf");
+        assert_eq!(entry("doc", 0, 1).within(OsStr::new("v1.2")).kind(), "File");
+        // Chỉ so tên, không so tên thư mục chứa nó.
+        let list = [found];
+        assert_eq!(shown(&list, "hoa", false, Sort::default()).len(), 1);
+        assert_eq!(shown(&list, "thang", false, Sort::default()).len(), 0);
     }
 
     #[test]

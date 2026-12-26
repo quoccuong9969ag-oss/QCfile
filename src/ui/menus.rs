@@ -7,20 +7,23 @@ use windows::{
         UI::{
             Controls::{LVIR_BOUNDS, LVM_GETITEMRECT, LVM_GETNEXTITEM, LVNI_FOCUSED},
             Input::KeyboardAndMouse::{
-                GetKeyState, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
-                VK_F2, VK_F5, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+                GetKeyState, VIRTUAL_KEY, VK_ADD, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
+                VK_ESCAPE, VK_F2, VK_F5, VK_LEFT, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_RETURN,
+                VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, DestroyMenu, EN_CHANGE, EN_KILLFOCUS, GetClientRect,
-                GetCursorPos, GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
-                MF_STRING, MSG, PostMessageW, SetMenuDefaultItem, TPM_LEFTALIGN, TPM_RETURNCMD,
-                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu,
-                WM_KEYDOWN, WM_MBUTTONUP, WM_SYSKEYDOWN,
+                GetCursorPos, GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
+                MF_SEPARATOR, MF_STRING, MSG, PostMessageW, SetMenuDefaultItem, TPM_LEFTALIGN,
+                TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS,
+                TrackPopupMenu, WM_KEYDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_SYSKEYDOWN,
             },
         },
     },
     core::{HSTRING, PCWSTR},
 };
+
+use crate::model::settings::IconSize;
 
 use super::{
     WM_ADDRESS_LEFT, actions, clipboard,
@@ -50,6 +53,7 @@ commands! {
     Cut, Copy, Paste, Rename, Recycle, DeleteForever, Undo, Redo, NewFolder, Zip, Unzip,
     CopyPath, Properties, Pin, SelectAll, Stop,
     ShowHidden, Sandbox, PickSandbox, ShowJournal, ClearJournal, About,
+    OpenPlace, IconsSmall, IconsMedium, IconsLarge, IconsBigger, IconsSmaller,
 }
 
 fn is_down(key: VIRTUAL_KEY) -> bool {
@@ -61,6 +65,16 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 pub fn shortcut(ui: Ui, message: &MSG) -> bool {
     if message.message == WM_MBUTTONUP && message.hwnd == ui.tabs {
         notify::close_tab_under_mouse();
+        return true;
+    }
+    if message.message == WM_MOUSEWHEEL && message.hwnd == ui.list && is_down(VK_CONTROL) {
+        // Nửa trên của `wParam` là chiều lăn; số dương là lăn lên.
+        let is_up = (message.wParam.0 >> 16) as i16 > 0;
+        actions::run(if is_up {
+            Command::IconsBigger
+        } else {
+            Command::IconsSmaller
+        });
         return true;
     }
     if message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN {
@@ -93,6 +107,8 @@ pub fn shortcut(ui: Ui, message: &MSG) -> bool {
                 Command::NextTab
             }
         }
+        (true, _, false) if key == VK_OEM_PLUS || key == VK_ADD => Command::IconsBigger,
+        (true, _, false) if key == VK_OEM_MINUS || key == VK_SUBTRACT => Command::IconsSmaller,
         (true, false, false) => match letter {
             'T' => Command::NewTab,
             'W' => Command::CloseTab,
@@ -183,6 +199,15 @@ impl Popup {
         // Dấu & trong tên thư mục không phải phím tắt.
         // SAFETY: menu còn sống; chuỗi sống tới hết câu lệnh.
         let _ = unsafe { AppendMenuW(self.0, flags, command.id(), &HSTRING::from(text)) };
+    }
+    /// Gắn menu con; menu cha hủy thì menu con hủy theo.
+    fn add_menu(&self, text: &str, menu: Self) {
+        // SAFETY: hai menu còn sống; chuỗi sống tới hết câu lệnh.
+        let added =
+            unsafe { AppendMenuW(self.0, MF_POPUP, menu.0.0 as usize, &HSTRING::from(text)) };
+        if added.is_ok() {
+            std::mem::forget(menu);
+        }
     }
     fn line(&self) {
         // SAFETY: menu còn sống.
@@ -290,6 +315,9 @@ fn list_menu(ui: Ui, at: POINT) {
         } else {
             menu.add(Command::OpenWith, "Mở bằng...", one);
         }
+        if one && !chosen[0].1.place().is_empty() {
+            menu.add(Command::OpenPlace, "Mở thư mục chứa mục này", true);
+        }
         menu.line();
         menu.add(Command::Cut, "Cắt\tCtrl+X", true);
         menu.add(Command::Copy, "Chép\tCtrl+C", true);
@@ -349,11 +377,12 @@ pub fn main_menu() {
             app.ui,
             app.settings.show_hidden,
             app.settings.sandbox_on,
+            app.settings.icons,
             app.undo.clone(),
             app.redo.clone(),
         )
     });
-    let (Some((ui, hidden, sandbox, undo, redo)), Some(menu)) = (state, Popup::new()) else {
+    let (Some((ui, hidden, sandbox, icons, undo, redo)), Some(menu)) = (state, Popup::new()) else {
         return;
     };
     let named = |verb: &str, what: &Option<String>, key: &str| {
@@ -374,6 +403,16 @@ pub fn main_menu() {
     menu.add(Command::NewFolder, "Thư mục mới\tCtrl+Shift+N", true);
     menu.line();
     menu.add_checked(Command::ShowHidden, "Hiện file ẩn\tCtrl+H", true, hidden);
+    if let Some(sizes) = Popup::new() {
+        for (command, name, size) in [
+            (Command::IconsSmall, "Nhỏ", IconSize::Small),
+            (Command::IconsMedium, "Vừa", IconSize::Medium),
+            (Command::IconsLarge, "Lớn", IconSize::Large),
+        ] {
+            sizes.add_checked(command, name, true, size == icons);
+        }
+        menu.add_menu("Cỡ icon (Ctrl + lăn chuột)", sizes);
+    }
     menu.add_checked(Command::Sandbox, "Chế độ thử", true, sandbox);
     menu.add(Command::PickSandbox, "Chọn thư mục thử...", sandbox);
     menu.line();

@@ -18,7 +18,7 @@ use windows::Win32::{
 use super::actions::{run, ui};
 use super::{
     WM_RENAME, WM_SELECT_STEM,
-    controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, send},
+    controls::{ID_CRUMBS, ID_LIST, ID_PLACES, ID_TABS, Ui, field_at, send},
     crumbs, dialogs, list,
     menus::{self, Command},
     places, theme, with,
@@ -135,8 +135,9 @@ pub fn notify(header: &NMHDR, lparam: LPARAM) -> Option<isize> {
             LVN_ODSTATECHANGED => list::selection_changed(parent(header)),
             LVN_COLUMNCLICK => {
                 // SAFETY: LVN_COLUMNCLICK luôn đi với NMLISTVIEW.
-                let column = unsafe { (*(lparam.0 as *const NMLISTVIEW)).iSubItem };
-                with(|app| app.sort_by(column as usize));
+                let info = unsafe { &*(lparam.0 as *const NMLISTVIEW) };
+                let column = field_at(info.hdr.hwndFrom, info.iSubItem);
+                with(|app| app.sort_by(column));
             }
             NM_DBLCLK => run(Command::Open),
             LVN_BEGINLABELEDITW => {

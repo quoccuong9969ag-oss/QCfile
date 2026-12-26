@@ -26,6 +26,20 @@ fn is_root(path: &str) -> bool {
     parts.len() <= if is_share { 2 } else { 1 }
 }
 
+/// Bỏ các đường dẫn nằm trong một thư mục cũng có trong danh sách: xóa hay chuyển thư mục đó là đã gồm
+/// chúng. Trả về `true` cho mục được giữ.
+pub fn outermost(paths: &[&str]) -> Vec<bool> {
+    let all: std::collections::HashSet<Vec<String>> =
+        paths.iter().map(|path| parts(path)).collect();
+    paths
+        .iter()
+        .map(|path| {
+            let parts = parts(path);
+            !(1..parts.len()).any(|length| all.contains(&parts[..length]))
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     /// Không sửa gì ở đây, kể cả bên trong: Windows, Program Files, chính app.
@@ -152,6 +166,12 @@ mod tests {
         assert!(rules.deny_create_in(r"C:\Windows\Temp").is_some());
         assert!(rules.deny_create_in(r"D:\").is_none());
         assert!(rules.deny_create_in(r"C:\Users\an\Desktop").is_none());
+    }
+
+    #[test]
+    fn bo_muc_nam_trong_thu_muc_da_chon() {
+        let paths = [r"D:\a\b\c.txt", r"D:\A", r"D:\ab\c.txt", r"D:\a.txt"];
+        assert_eq!(outermost(&paths), [false, true, true, true]);
     }
 
     #[test]

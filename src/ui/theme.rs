@@ -63,7 +63,7 @@ const FAINT: COLORREF = gray(0xB4);
 pub const BANNER: COLORREF = COLORREF(0x0000_3C56);
 
 /// Lời gợi ý trong ô lọc khi chưa gõ gì.
-pub const FILTER_HINT: PCWSTR = w!("Lọc trong thư mục này");
+pub const FILTER_HINT: PCWSTR = w!("Tìm trong thư mục này");
 
 thread_local! {
     static DARK: Cell<bool> = const { Cell::new(false) };

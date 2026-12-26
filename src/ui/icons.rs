@@ -14,17 +14,19 @@ use windows::{
         },
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
-            Controls::HIMAGELIST,
+            Controls::{HIMAGELIST, IImageList},
             Shell::{
                 SHFILEINFOW, SHGFI_FLAGS, SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
-                SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SHGetIconOverlayIndexW,
+                SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SHGetIconOverlayIndexW, SHGetImageList,
+                SHIL_EXTRALARGE, SHIL_LARGE,
             },
         },
     },
-    core::HSTRING,
+    core::{HSTRING, Interface},
 };
 
 use super::{Event, worker::Mailbox};
+use crate::model::settings::IconSize;
 
 fn ask(name: &HSTRING, attributes: FILE_FLAGS_AND_ATTRIBUTES, extra: SHGFI_FLAGS) -> (usize, i32) {
     let mut info = SHFILEINFOW::default();
@@ -44,6 +46,21 @@ fn ask(name: &HSTRING, attributes: FILE_FLAGS_AND_ATTRIBUTES, extra: SHGFI_FLAGS
 /// Danh sách biểu tượng nhỏ của Windows. Dùng chung, không được xóa.
 pub fn system_list() -> HIMAGELIST {
     HIMAGELIST(ask(&"x".into(), FILE_ATTRIBUTE_NORMAL, SHGFI_USEFILEATTRIBUTES).0 as isize)
+}
+
+/// Danh sách biểu tượng theo cỡ. Số thứ tự biểu tượng giống nhau ở mọi cỡ.
+pub fn list_of(size: IconSize) -> HIMAGELIST {
+    let kind = match size {
+        IconSize::Small => return system_list(),
+        IconSize::Medium => SHIL_LARGE,
+        IconSize::Large => SHIL_EXTRALARGE,
+    };
+    // SAFETY: hàm trả về danh sách dùng chung của Windows. Theo tài liệu, IImageList dùng được như
+    // HIMAGELIST; không trả lại tham chiếu nên danh sách sống tới khi app thoát.
+    unsafe { SHGetImageList::<IImageList>(kind as i32) }.map_or_else(
+        |_| system_list(),
+        |list| HIMAGELIST(list.into_raw() as isize),
+    )
 }
 
 /// Biểu tượng theo đuôi file, không đụng tới ổ đĩa.

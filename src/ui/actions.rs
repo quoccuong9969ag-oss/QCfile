@@ -17,6 +17,7 @@ use super::{
     opening::{copy, copy_path, go_to_address, open_one, open_selected, paste},
 };
 use crate::{
+    model::{rules::outermost, settings::IconSize},
     ops::{Job, Target, own},
     win::explain_io,
 };
@@ -48,6 +49,7 @@ pub fn run(command: Command) {
         Command::Refresh => {
             with(|app| {
                 app.message.clear();
+                app.search.again = true;
                 app.refresh();
                 app.find_drives();
             });
@@ -58,6 +60,25 @@ pub fn run(command: Command) {
         Command::LeaveFilter => {
             list::select_first(ui);
             ui.focus_list();
+        }
+        Command::OpenPlace => {
+            if let [(target, _)] = &list::selected(ui)[..]
+                && let (Some(folder), Some(name)) = (target.path.parent(), target.path.file_name())
+            {
+                with(|app| {
+                    app.select_next = vec![name.to_owned()];
+                    app.go(folder.to_owned());
+                });
+            }
+        }
+        Command::IconsSmall => set_icons(IconSize::Small),
+        Command::IconsMedium => set_icons(IconSize::Medium),
+        Command::IconsLarge => set_icons(IconSize::Large),
+        Command::IconsBigger | Command::IconsSmaller => {
+            let size = with(|app| app.settings.icons.step(command == Command::IconsBigger));
+            if let Some(size) = size {
+                set_icons(size);
+            }
         }
         Command::NewTab => {
             with(|app| app.new_tab(app.folder()));
@@ -123,7 +144,9 @@ pub fn run(command: Command) {
             if let [target] = &targets(ui)[..]
                 && can_edit(ui)
             {
-                with(|app| app.submit(Job::Unzip(target.path.clone(), app.folder()), 0));
+                // Kết quả tìm có thể nằm ở thư mục con: giải nén ngay cạnh file.
+                let folder = target.path.parent().unwrap_or(&target.path).to_owned();
+                with(|app| app.submit(Job::Unzip(target.path.clone(), folder), 0));
             }
         }
         Command::CopyPath => copy_path(ui),
@@ -142,6 +165,7 @@ pub fn run(command: Command) {
             with(|app| {
                 app.settings.show_hidden = !app.settings.show_hidden;
                 list::rearrange(app.ui, &app.view());
+                app.update_search();
             });
         }
         Command::Sandbox => toggle_sandbox(ui),
@@ -172,6 +196,15 @@ pub fn run(command: Command) {
     }
 }
 
+fn set_icons(size: IconSize) {
+    with(|app| {
+        if app.settings.icons != size {
+            app.settings.icons = size;
+            app.ui.set_icons(size);
+        }
+    });
+}
+
 /// Các mục sẽ bị lệnh sửa đụng tới. Danh sách trên màn hình chưa phải của thư mục đang mở thì
 /// không trả về gì.
 pub fn targets(ui: Ui) -> Vec<Target> {
@@ -179,9 +212,20 @@ pub fn targets(ui: Ui) -> Vec<Target> {
         with(|app| app.say("Thư mục đang được đọc, hãy thử lại sau giây lát."));
         return Vec::new();
     }
-    list::selected(ui)
+    let targets: Vec<Target> = list::selected(ui)
         .into_iter()
         .map(|(target, _)| target)
+        .collect();
+    // Tìm trong thư mục con có thể ra cả thư mục lẫn file bên trong nó.
+    let paths: Vec<_> = targets
+        .iter()
+        .map(|target| target.path.to_string_lossy())
+        .collect();
+    let keep = outermost(&paths.iter().map(AsRef::as_ref).collect::<Vec<_>>());
+    targets
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(target, keep)| keep.then_some(target))
         .collect()
 }
 
@@ -288,7 +332,9 @@ pub fn stop(ui: Ui) {
         } else if !app.tab().filter.is_empty() {
             app.tabs[app.active].filter.clear();
             app.ui.set_filter("");
+            app.message.clear();
             list::rearrange(app.ui, &app.view());
+            app.update_search();
         } else {
             app.ui.set_address(&app.folder());
         }
@@ -302,6 +348,7 @@ pub fn filter_changed() {
         if text != app.tab().filter {
             app.tabs[app.active].filter = text;
             list::rearrange(app.ui, &app.view());
+            app.update_search();
         }
     });
 }
