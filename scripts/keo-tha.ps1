@@ -43,6 +43,17 @@ public static class Kt {
         Point point; point.X = left + Math.Min(40, (right - left) / 2); point.Y = (top + bottom) / 2;
         ClientToScreen(w, ref point); return point;
     }
+    // Lời báo ở phần bên phải của dòng trạng thái.
+    public static string Message(IntPtr w) {
+        uint id; GetWindowThreadProcessId(w, out id);
+        IntPtr p = OpenProcess(0x38, false, id), done;
+        IntPtr at = VirtualAllocEx(p, IntPtr.Zero, (IntPtr)2048, 0x3000, 4);
+        byte[] data = new byte[2048];
+        Send(w, 0x40D, (IntPtr)1, at);
+        ReadProcessMemory(p, at, data, (IntPtr)2048, out done);
+        VirtualFreeEx(p, at, IntPtr.Zero, 0x8000); CloseHandle(p);
+        return Encoding.Unicode.GetString(data).Split((char)0)[0];
+    }
     public static string Text(IntPtr w) { var b = new StringBuilder(600); SendMessageW(w, 13, (IntPtr)600, b); return b.ToString(); }
 }
 "@
@@ -53,11 +64,11 @@ $root = Join-Path $env:RUNNER_TEMP "keo-tha"
 $env:QCFILE_DU_LIEU = Join-Path $root "du-lieu"
 $folder = Join-Path $root "thu"; $second = Join-Path $root "tab-hai"; $pinned = Join-Path $root "da-ghim"
 $store = Join-Path $folder "Kho"; $outside = Join-Path $root "ngoai"
-New-Item $env:QCFILE_DU_LIEU, $store, $second, $pinned, (Join-Path $folder "Con"), (Join-Path $outside "tam") -ItemType Directory -Force | Out-Null
+New-Item $env:QCFILE_DU_LIEU, $store, $second, $pinned, (Join-Path $folder "Cha"), (Join-Path $outside "tam") -ItemType Directory -Force | Out-Null
 "che-do-thu=khong`r`nghim=$pinned`r`ncua-so=0 0 650 600`r`ncot=200 100 60 60`r`ntab=$folder`r`ntab=$second`r`ntab-dang-xem=0`r`n" |
     Set-Content (Join-Path $env:QCFILE_DU_LIEU "cai-dat.txt") -NoNewline -Encoding utf8
 foreach ($name in "a1", "a2", "a3", "a4", "a5") { "noi dung $name" | Set-Content (Join-Path $folder "$name.txt") }
-"trong con" | Set-Content (Join-Path $folder "Con\x.txt")
+"trong con" | Set-Content (Join-Path $folder "Cha\x.txt")
 
 function Child([string]$Class) { [Kt]::FindWindowEx($script:main, [IntPtr]::Zero, $Class, $null) }
 function Status { [Kt]::Text((Child "msctls_statusbar32")) + " / " + (Get-Process -Id $script:app.Id).MainWindowTitle }
@@ -72,7 +83,7 @@ function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 10) {
         if ($clock.Elapsed.TotalSeconds -gt $Seconds) {
             Shot "keo-loi.png"
             Get-ChildItem $root -Recurse -File | ForEach-Object { "   có: $($_.FullName)" } | Out-Host
-            throw "Không thấy: $What. Trạng thái: $(Status)"
+            throw "Không thấy: $What. Trạng thái: $(Status) / $([Kt]::Message((Child "msctls_statusbar32")))"
         }
         Start-Sleep -Milliseconds 20
     }
@@ -126,6 +137,7 @@ try {
     $a1 = Join-Path $folder "a1.txt"; $a1In = Join-Path $store "a1.txt"
     Drag (Row "a1.txt") (Row "Kho") -Picture "keo-vao-thu-muc.png"
     Wait-For "kéo file vào thư mục thì chuyển" { (Has $a1In "noi dung a1") -and -not (Test-Path $a1) }
+    Wait-For "báo rõ đã chuyển vào đâu" { [Kt]::Message((Child "msctls_statusbar32")) -eq "Đã chuyển 1 mục vào Kho. Ctrl+Z để hoàn tác." }
     Undo
     Wait-For "Ctrl+Z trả file về chỗ cũ" { (Has $a1 "noi dung a1") -and -not (Test-Path $a1In) }
     Drag (Row "a1.txt") (Row "Kho") -Hold 17
@@ -134,12 +146,12 @@ try {
     Wait-For "Ctrl+Z bỏ bản chép" { -not (Test-Path $a1In) }
     Drag (Row "a2.txt") (Blank)
     Drag (Row "a2.txt") (Row "Kho") -Cancel $true
-    Drag (Row "Con") (Row "Con")
+    Drag (Row "Cha") (Row "Cha")
     Start-Sleep -Milliseconds 800
     if (@(Get-ChildItem $folder -Recurse -File).Count -ne 6 -or @(Get-ChildItem $store).Count) { throw "Thả lại chỗ cũ, bấm Esc, hoặc thả vào chính nó mà file vẫn bị đụng" }
     "ĐẠT | thả lại chỗ cũ, Esc, thả vào chính nó: không đổi gì" | Out-Host
-    Drag (Row "Con") (Row "Kho")
-    Wait-For "kéo cả thư mục" { (Has (Join-Path $store "Con\x.txt") "trong con") -and -not (Test-Path (Join-Path $folder "Con")) }
+    Drag (Row "Cha") (Row "Kho")
+    Wait-For "kéo cả thư mục" { (Has (Join-Path $store "Cha\x.txt") "trong con") -and -not (Test-Path (Join-Path $folder "Cha")) }
 
     # Nhiều file, sang tab khác.
     $from = Row "a2.txt"; $to = Row "a3.txt"
