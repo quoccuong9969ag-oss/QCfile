@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Đẩy bản mới lên pull request thì bỏ lượt chạy cũ.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   TARGET: x86_64-pc-windows-msvc
 
@@ -27,17 +32,35 @@ jobs:
       - run: cargo test --locked --target $env:TARGET
       - name: Tạo hai ổ đĩa ảo
         run: ./scripts/tao-o-ao.ps1
-      - name: Thử IFileOperation (chỉ trên máy ảo này)
+      - name: Thử thao tác file (chỉ trên máy ảo này)
         timeout-minutes: 10
         env:
           QCFILE_MAY_AO: "1"
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          cargo test --locked --target $env:TARGET --test ifileoperation -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
+          $env:QCFILE_DU_LIEU = Join-Path $env:RUNNER_TEMP "du-lieu"
+          cargo test --locked --target $env:TARGET --test ifileoperation --test thao_tac --test thung_rac_nho --test thao_o --no-fail-fast -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object ckt.log
           $code = $LASTEXITCODE
           "| Mục | Kết quả |`n|---|---|" | Out-File $env:GITHUB_STEP_SUMMARY -Append
-          Select-String "^.*CKT \| (.*)$" ckt.log | ForEach-Object { "| $($_.Matches[0].Groups[1].Value) |" } | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Select-String "^.*(CKT|ĐO) \| (.*)$" ckt.log | ForEach-Object { "| $($_.Matches[0].Groups[2].Value) |" } | Out-File $env:GITHUB_STEP_SUMMARY -Append
           exit $code
+
+  # 500 chuỗi thao tác ngẫu nhiên, chia bốn máy cho nhanh.
+  khong-mat-file:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        chuoi: ["1-125", "126-250", "251-375", "376-500"]
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          QCFILE_MAY_AO: "1"
+          QC_CHUOI: ${{ matrix.chuoi }}
+        run: |
+          $env:QCFILE_DU_LIEU = Join-Path $env:RUNNER_TEMP "du-lieu"
+          cargo test --locked --target $env:TARGET --test khong_mat_file -- --ignored --nocapture
 
   build:
     runs-on: windows-latest
@@ -51,9 +74,15 @@ jobs:
           $actual = (Get-Item "target/$env:TARGET/release/qcfile.exe").VersionInfo.FileVersion
           if ($actual -ne $expected) { throw "Lệch phiên bản: $actual, $expected" }
           if ($env:GITHUB_REF -like "refs/tags/*" -and $env:GITHUB_REF -ne "refs/tags/v$expected") { throw "Tag lệch phiên bản" }
-      - name: Mở, chụp và đóng cửa sổ
-        run: ./scripts/mo-thu.ps1
+      - name: Bấm thử như người dùng và đo tốc độ (chỉ trên máy ảo này)
+        timeout-minutes: 8
+        env:
+          QCFILE_MAY_AO: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          ./scripts/bam-thu.ps1
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: giao-dien
           path: shots
@@ -71,7 +100,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build]
+    needs: [test, khong-mat-file, build]
     runs-on: windows-latest
     permissions:
       contents: write

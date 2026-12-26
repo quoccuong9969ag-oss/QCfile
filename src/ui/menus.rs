@@ -1,0 +1,394 @@
+//! Phím tắt, menu chuột phải và menu chính. Mọi lệnh đi qua `actions::run`.
+
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+        UI::{
+            Controls::{LVIR_BOUNDS, LVM_GETITEMRECT, LVM_GETNEXTITEM, LVNI_FOCUSED},
+            Input::KeyboardAndMouse::{
+                GetKeyState, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
+                VK_F2, VK_F5, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+            },
+            WindowsAndMessaging::{
+                AppendMenuW, CreatePopupMenu, DestroyMenu, EN_CHANGE, GetClientRect, GetCursorPos,
+                GetParent, GetWindowRect, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+                MSG, SetMenuDefaultItem, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
+                TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, WM_KEYDOWN, WM_MBUTTONUP,
+                WM_SYSKEYDOWN,
+            },
+        },
+    },
+    core::{HSTRING, PCWSTR},
+};
+
+use super::{
+    actions, clipboard,
+    controls::{ID_BANNER, ID_FILTER, Ui, send},
+    list, notify, places, with,
+};
+
+macro_rules! commands {
+    ($($name:ident),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u16)]
+        pub enum Command { $($name),* }
+        impl Command {
+            const ALL: &[Self] = &[$(Self::$name),*];
+            /// Mã của lệnh trong WM_COMMAND và menu.
+            pub const fn id(self) -> usize { self as usize + 100 }
+            pub fn from_id(id: usize) -> Option<Self> {
+                Self::ALL.iter().copied().find(|command| command.id() == id)
+            }
+        }
+    };
+}
+
+commands! {
+    Back, Forward, Up, Menu, Open, OpenWith, OpenInTab, Refresh, GoToAddress, FocusAddress,
+    FocusFilter, LeaveFilter, NewTab, CloseTab, NextTab, PreviousTab, NextControl,
+    Cut, Copy, Paste, Rename, Recycle, DeleteForever, Undo, Redo, NewFolder, Zip, Unzip,
+    CopyPath, Properties, Pin, SelectAll, Stop,
+    ShowHidden, Sandbox, PickSandbox, ShowJournal, ClearJournal, About,
+}
+
+fn is_down(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: hàm không có điều kiện gì.
+    unsafe { GetKeyState(key.0.into()) < 0 }
+}
+
+/// Phím tắt. Ô đang gõ chữ giữ các phím sửa chữ của nó.
+pub fn shortcut(ui: Ui, message: &MSG) -> bool {
+    if message.message == WM_MBUTTONUP && message.hwnd == ui.tabs {
+        notify::close_tab_under_mouse();
+        return true;
+    }
+    if message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN {
+        return false;
+    }
+    let focus = message.hwnd;
+    let in_input = focus == ui.address || focus == ui.filter;
+    // SAFETY: chỉ hỏi cửa sổ cha.
+    let parent = unsafe { GetParent(focus) }.unwrap_or_default();
+    if focus != ui.window && parent != ui.window {
+        return false; // Ô đổi tên tại chỗ nằm trong danh sách, hoặc cửa sổ khác.
+    }
+    let key = VIRTUAL_KEY(message.wParam.0 as u16);
+    let letter = u8::try_from(key.0).map_or(' ', char::from);
+    let (control, shift, alt) = (is_down(VK_CONTROL), is_down(VK_SHIFT), is_down(VK_MENU));
+    let command = match (control, shift, alt) {
+        // AltGr trên vài bàn phím là Ctrl+Alt: để nguyên cho việc gõ chữ.
+        (true, _, true) => return false,
+        (false, false, true) => match key {
+            VK_LEFT => Command::Back,
+            VK_RIGHT => Command::Forward,
+            VK_UP => Command::Up,
+            VK_RETURN if !in_input => Command::Properties,
+            _ => return false,
+        },
+        (true, _, false) if key == VK_TAB => {
+            if shift {
+                Command::PreviousTab
+            } else {
+                Command::NextTab
+            }
+        }
+        (true, false, false) => match letter {
+            'T' => Command::NewTab,
+            'W' => Command::CloseTab,
+            'L' => Command::FocusAddress,
+            'F' => Command::FocusFilter,
+            'H' if !in_input => Command::ShowHidden,
+            'C' if focus == ui.list => Command::Copy,
+            'X' if focus == ui.list => Command::Cut,
+            'V' if focus == ui.list => Command::Paste,
+            'Z' if !in_input => Command::Undo,
+            'Y' if !in_input => Command::Redo,
+            'A' if focus == ui.list => Command::SelectAll,
+            _ => return false,
+        },
+        (true, true, false) => match letter {
+            'N' => Command::NewFolder,
+            _ => return false,
+        },
+        (false, _, false) => match key {
+            VK_RETURN if focus == ui.address => Command::GoToAddress,
+            VK_RETURN | VK_DOWN if focus == ui.filter => Command::LeaveFilter,
+            VK_RETURN if focus == ui.list => Command::Open,
+            VK_ESCAPE => Command::Stop,
+            VK_F5 => Command::Refresh,
+            VK_TAB => Command::NextControl,
+            VK_BACK if focus == ui.list => Command::Up,
+            VK_F2 if focus == ui.list => Command::Rename,
+            VK_DELETE if focus == ui.list && shift => Command::DeleteForever,
+            VK_DELETE if focus == ui.list => Command::Recycle,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    // Giữ phím thì chỉ lặp lại các phím đi lại, không lặp lệnh sửa file.
+    let is_repeat = message.lParam.0 & (1 << 30) != 0;
+    if !is_repeat || matches!(command, Command::NextControl | Command::NextTab) {
+        actions::run(command);
+    }
+    true
+}
+
+/// WM_COMMAND: nút bấm, dải chế độ thử, ô lọc.
+pub fn command_message(wparam: WPARAM, _: LPARAM) {
+    let (id, code) = (wparam.0 & 0xFFFF, (wparam.0 >> 16) as u32);
+    if id == ID_FILTER && code == EN_CHANGE {
+        actions::filter_changed();
+    } else if id == ID_BANNER && code == 0 {
+        actions::run(Command::PickSandbox);
+    } else if code == 0
+        && let Some(command) = Command::from_id(id)
+    {
+        actions::run(command);
+        if matches!(command, Command::Back | Command::Forward | Command::Up) {
+            with(|app| app.ui.focus_list());
+        }
+    }
+}
+
+struct Popup(HMENU);
+
+impl Popup {
+    fn new() -> Option<Self> {
+        // SAFETY: hủy ở `drop`.
+        unsafe { CreatePopupMenu() }.ok().map(Self)
+    }
+    fn add(&self, command: Command, text: &str, enabled: bool) {
+        self.add_checked(command, text, enabled, false);
+    }
+    fn add_checked(&self, command: Command, text: &str, enabled: bool, checked: bool) {
+        let mut flags = MF_STRING;
+        if !enabled {
+            flags |= MF_GRAYED;
+        }
+        if checked {
+            flags |= MF_CHECKED;
+        }
+        // Dấu & trong tên thư mục không phải phím tắt.
+        // SAFETY: menu còn sống; chuỗi sống tới hết câu lệnh.
+        let _ = unsafe { AppendMenuW(self.0, flags, command.id(), &HSTRING::from(text)) };
+    }
+    fn line(&self) {
+        // SAFETY: menu còn sống.
+        let _ = unsafe { AppendMenuW(self.0, MF_SEPARATOR, 0, PCWSTR::null()) };
+    }
+    fn show(&self, window: HWND, at: POINT) -> Option<Command> {
+        self.show_as(window, at, TPM_LEFTALIGN)
+    }
+    fn show_as(&self, window: HWND, at: POINT, align: TRACK_POPUP_MENU_FLAGS) -> Option<Command> {
+        // SAFETY: menu và cửa sổ còn sống.
+        let id = unsafe {
+            TrackPopupMenu(
+                self.0,
+                align | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                at.x,
+                at.y,
+                None,
+                window,
+                None,
+            )
+        };
+        Command::from_id(id.0 as usize)
+    }
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        // SAFETY: menu do CreatePopupMenu tạo, hủy đúng một lần.
+        let _ = unsafe { DestroyMenu(self.0) };
+    }
+}
+
+pub fn context(control: HWND, lparam: LPARAM) {
+    let Some(ui) = with(|app| app.ui) else {
+        return;
+    };
+    let from_keyboard = lparam.0 == -1;
+    let at = if from_keyboard {
+        keyboard_place(ui, control)
+    } else {
+        POINT {
+            x: i32::from(lparam.0 as i16),
+            y: i32::from((lparam.0 >> 16) as i16),
+        }
+    };
+    if control == ui.list {
+        list_menu(ui, at);
+    } else if control == ui.places {
+        let index = if from_keyboard {
+            places::chosen(ui)
+        } else {
+            places::under_mouse(ui)
+        };
+        place_menu(ui, at, index);
+    }
+}
+
+fn keyboard_place(ui: Ui, control: HWND) -> POINT {
+    let mut area = RECT::default();
+    let mut at = POINT { x: 40, y: 40 };
+    // SAFETY: các biến cục bộ; control còn sống.
+    unsafe {
+        if control == ui.list {
+            let row = send(ui.list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);
+            area.left = LVIR_BOUNDS as i32;
+            if row >= 0
+                && send(
+                    ui.list,
+                    LVM_GETITEMRECT,
+                    row as usize,
+                    &raw mut area as isize,
+                ) != 0
+            {
+                let mut inside = RECT::default();
+                let _ = GetClientRect(control, &mut inside);
+                at.y = area.bottom.clamp(0, inside.bottom);
+            }
+        }
+        let _ = ClientToScreen(control, &mut at);
+    }
+    at
+}
+
+fn list_menu(ui: Ui, at: POINT) {
+    let Some(menu) = Popup::new() else {
+        return;
+    };
+    let chosen = list::selected(ui);
+    let one = chosen.len() == 1;
+    if chosen.is_empty() {
+        menu.add(Command::Paste, "Dán\tCtrl+V", clipboard::has_files());
+        menu.add(Command::NewFolder, "Thư mục mới\tCtrl+Shift+N", true);
+        menu.line();
+        menu.add(Command::Pin, "Ghim thư mục này", true);
+        menu.add(Command::CopyPath, "Chép đường dẫn", true);
+        menu.add(Command::Refresh, "Đọc lại\tF5", true);
+        menu.add(Command::Properties, "Thuộc tính", true);
+    } else {
+        let is_dir = one && chosen[0].1.is_dir();
+        let is_zip = one && !is_dir && chosen[0].1.extension() == "zip";
+        menu.add(Command::Open, "Mở\tEnter", true);
+        if is_dir {
+            menu.add(Command::OpenInTab, "Mở trong tab mới", true);
+            menu.add(Command::Pin, "Ghim", true);
+        } else {
+            menu.add(Command::OpenWith, "Mở bằng...", one);
+        }
+        menu.line();
+        menu.add(Command::Cut, "Cắt\tCtrl+X", true);
+        menu.add(Command::Copy, "Chép\tCtrl+C", true);
+        menu.add(
+            Command::Paste,
+            "Dán vào thư mục đang xem\tCtrl+V",
+            clipboard::has_files(),
+        );
+        menu.line();
+        menu.add(Command::Zip, "Nén thành ZIP", true);
+        if is_zip {
+            menu.add(Command::Unzip, "Giải nén ra thư mục mới", true);
+        }
+        menu.line();
+        menu.add(Command::Rename, "Đổi tên\tF2", one);
+        menu.add(Command::Recycle, "Xóa vào Thùng rác\tDelete", true);
+        menu.line();
+        menu.add(Command::CopyPath, "Chép đường dẫn", true);
+        menu.add(Command::Properties, "Thuộc tính\tAlt+Enter", one);
+        // SAFETY: menu còn sống.
+        let _ = unsafe { SetMenuDefaultItem(menu.0, Command::Open.id() as u32, 0) };
+    }
+    if let Some(command) = menu.show(ui.window, at) {
+        actions::run(command);
+    }
+}
+
+fn place_menu(ui: Ui, at: POINT, index: usize) {
+    let place = with(|app| app.places.get(index).cloned()).flatten();
+    let Some((place, path)) = place.and_then(|place| Some((place.clone(), place.path?))) else {
+        return;
+    };
+    let Some(menu) = Popup::new() else {
+        return;
+    };
+    menu.add(Command::OpenInTab, "Mở trong tab mới", true);
+    menu.add(
+        Command::Pin,
+        if place.pinned { "Bỏ ghim" } else { "Ghim" },
+        true,
+    );
+    match menu.show(ui.window, at) {
+        Some(Command::OpenInTab) => {
+            with(|app| app.new_tab(path));
+        }
+        Some(Command::Pin) => {
+            with(|app| app.pin(&path, !place.pinned));
+        }
+        _ => {}
+    }
+}
+
+/// Menu của nút Menu.
+pub fn main_menu() {
+    let state = with(|app| {
+        (
+            app.ui,
+            app.settings.show_hidden,
+            app.settings.sandbox_on,
+            app.undo.clone(),
+            app.redo.clone(),
+        )
+    });
+    let (Some((ui, hidden, sandbox, undo, redo)), Some(menu)) = (state, Popup::new()) else {
+        return;
+    };
+    let named = |verb: &str, what: &Option<String>, key: &str| {
+        what.as_ref().map_or(format!("{verb}\t{key}"), |what| {
+            format!("{verb}: {what}\t{key}")
+        })
+    };
+    menu.add(
+        Command::Undo,
+        &named("Hoàn tác", &undo, "Ctrl+Z"),
+        undo.is_some(),
+    );
+    menu.add(
+        Command::Redo,
+        &named("Làm lại", &redo, "Ctrl+Y"),
+        redo.is_some(),
+    );
+    menu.add(Command::NewFolder, "Thư mục mới\tCtrl+Shift+N", true);
+    menu.line();
+    menu.add_checked(Command::ShowHidden, "Hiện file ẩn\tCtrl+H", true, hidden);
+    menu.add_checked(Command::Sandbox, "Chế độ thử", true, sandbox);
+    menu.add(Command::PickSandbox, "Chọn thư mục thử...", sandbox);
+    menu.line();
+    menu.add(Command::ShowJournal, "Xem nhật ký", true);
+    menu.add(Command::ClearJournal, "Xóa nhật ký...", true);
+    menu.add(Command::About, "Giới thiệu", true);
+    let mut area = RECT::default();
+    // SAFETY: `area` là biến cục bộ.
+    let _ = unsafe { GetWindowRect(ui.menu, &mut area) };
+    let at = POINT {
+        x: area.right,
+        y: area.bottom,
+    };
+    if let Some(command) = menu.show_as(ui.window, at, TPM_RIGHTALIGN) {
+        actions::run(command);
+    }
+}
+
+/// Menu của một tab; trả lời `true` là đóng tab.
+pub fn asks_to_close(window: HWND) -> bool {
+    let mut at = POINT::default();
+    // SAFETY: `at` là biến cục bộ.
+    let _ = unsafe { GetCursorPos(&mut at) };
+    let Some(menu) = Popup::new() else {
+        return false;
+    };
+    menu.add(Command::CloseTab, "Đóng tab\tCtrl+W", true);
+    menu.show(window, at) == Some(Command::CloseTab)
+}

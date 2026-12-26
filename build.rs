@@ -45,6 +45,8 @@ fn main() {
         res_path
     };
     println!("cargo:rustc-link-arg-bins={}", linked.display());
+    // Bài thử cũng cần manifest: đường dẫn dài và hộp thoại kiểu mới.
+    println!("cargo:rustc-link-arg-tests={}", linked.display());
 }
 
 fn push_u16(out: &mut Vec<u8>, value: u16) {

@@ -1,0 +1,360 @@
+//! Các lệnh của người dùng. Hộp thoại và menu luôn mở khi không mượn `APP`.
+
+use std::{env, path::PathBuf, process::Command as Process};
+
+use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::GetFocus};
+
+use super::{
+    App,
+    controls::{Ui, send, text_of},
+    dialogs, list,
+    menus::{self, Command},
+    open::How,
+    sandbox, with,
+};
+use super::{
+    notify::cancel_edit,
+    opening::{copy, copy_path, go_to_address, open_one, open_selected, paste},
+};
+use crate::{
+    ops::{Job, Target, own},
+    win::explain_io,
+};
+
+pub fn ui() -> Option<Ui> {
+    with(|app| app.ui)
+}
+
+pub fn run(command: Command) {
+    let Some(ui) = ui() else {
+        return;
+    };
+    cancel_edit(ui);
+    match command {
+        Command::Back => _ = with(|app| app.step(true)),
+        Command::Forward => _ = with(|app| app.step(false)),
+        Command::Up => _ = with(App::up),
+        Command::Menu => menus::main_menu(),
+        Command::Open => open_selected(ui),
+        Command::OpenWith => open_one(ui, How::With),
+        Command::Properties => open_one(ui, How::Properties),
+        Command::OpenInTab => {
+            if let [(target, entry)] = &list::selected(ui)[..]
+                && entry.is_dir()
+            {
+                with(|app| app.new_tab(target.path.clone()));
+            }
+        }
+        Command::Refresh => {
+            with(|app| {
+                app.message.clear();
+                app.refresh();
+                app.find_drives();
+            });
+        }
+        Command::GoToAddress => go_to_address(ui),
+        Command::FocusAddress => focus_input(ui, ui.address),
+        Command::FocusFilter => focus_input(ui, ui.filter),
+        Command::LeaveFilter => {
+            list::select_first(ui);
+            ui.focus_list();
+        }
+        Command::NewTab => {
+            with(|app| app.new_tab(app.folder()));
+        }
+        Command::CloseTab => _ = with(|app| app.close_tab(app.active)),
+        Command::NextTab => _ = with(|app| app.switch_tab((app.active + 1) % app.tabs.len())),
+        Command::PreviousTab => {
+            with(|app| app.switch_tab((app.active + app.tabs.len() - 1) % app.tabs.len()));
+        }
+        Command::NextControl => next_control(ui),
+        Command::Cut | Command::Copy => copy(ui, command == Command::Cut),
+        Command::Paste => paste(ui),
+        Command::Rename => {
+            if can_edit(ui) {
+                list::edit_focused(ui);
+            }
+        }
+        Command::Recycle | Command::DeleteForever => {
+            let targets = targets(ui);
+            if !targets.is_empty() && can_edit(ui) {
+                let job = if command == Command::Recycle {
+                    Job::Recycle
+                } else {
+                    Job::DeleteForever
+                };
+                with(|app| app.submit(job(targets), 0));
+            }
+        }
+        Command::Undo | Command::Redo => {
+            let job = if command == Command::Undo {
+                Job::Undo
+            } else {
+                Job::Redo
+            };
+            with(|app| {
+                let has = if command == Command::Undo {
+                    &app.undo
+                } else {
+                    &app.redo
+                };
+                if has.is_some() || app.busy > 0 {
+                    app.submit(job, 0);
+                } else {
+                    app.say("Không có việc nào để hoàn tác hay làm lại.");
+                }
+            });
+        }
+        Command::NewFolder => {
+            if can_edit(ui) {
+                with(|app| {
+                    app.submit(Job::NewFolder(app.folder()), 0);
+                    app.name_next = true;
+                });
+            }
+        }
+        Command::Zip => {
+            let paths: Vec<PathBuf> = targets(ui).into_iter().map(|target| target.path).collect();
+            if !paths.is_empty() && can_edit(ui) {
+                with(|app| app.submit(Job::Zip(paths, app.folder()), 0));
+            }
+        }
+        Command::Unzip => {
+            if let [target] = &targets(ui)[..]
+                && can_edit(ui)
+            {
+                with(|app| app.submit(Job::Unzip(target.path.clone(), app.folder()), 0));
+            }
+        }
+        Command::CopyPath => copy_path(ui),
+        Command::Pin => {
+            let path = match &list::selected(ui)[..] {
+                [(target, entry)] if entry.is_dir() => Some(target.path.clone()),
+                _ => with(|app| app.folder()),
+            };
+            if let Some(path) = path {
+                with(|app| app.pin(&path, true));
+            }
+        }
+        Command::SelectAll => list::select_all(ui),
+        Command::Stop => stop(ui),
+        Command::ShowHidden => {
+            with(|app| {
+                app.settings.show_hidden = !app.settings.show_hidden;
+                list::rearrange(app.ui, &app.view());
+            });
+        }
+        Command::Sandbox => toggle_sandbox(ui),
+        Command::PickSandbox => _ = pick_sandbox(ui),
+        Command::ShowJournal => show_journal(ui),
+        Command::ClearJournal => {
+            let text = "Nhật ký ghi tên và chỗ của những file đã xóa, chép, chuyển, đổi tên. Xóa nhật \
+                        ký không ảnh hưởng tới file nào.";
+            if with(|app| app.busy == 0) != Some(true) {
+                with(|app| app.say("Đang có việc chạy, hãy chờ xong rồi xóa nhật ký."));
+            } else if dialogs::confirm(
+                ui.window,
+                "Xóa toàn bộ nhật ký?",
+                text,
+                "Xóa nhật ký",
+                "Không",
+            ) {
+                own::clean_journal(true);
+                with(|app| app.say("Đã xóa nhật ký."));
+            }
+        }
+        Command::About => dialogs::info(
+            ui.window,
+            concat!("QCfile ", env!("CARGO_PKG_VERSION")),
+            "Quản lý file nhẹ, chạy cạnh File Explorer. App không kết nối mạng và không gửi gì đi \
+             đâu.\n\nCài đặt và nhật ký nằm trong %LOCALAPPDATA%\\QCfile.",
+        ),
+    }
+}
+
+/// Các mục sẽ bị lệnh sửa đụng tới. Danh sách trên màn hình chưa phải của thư mục đang mở thì
+/// không trả về gì.
+pub fn targets(ui: Ui) -> Vec<Target> {
+    if with(|app| app.folder()) != Some(list::folder()) {
+        with(|app| app.say("Thư mục đang được đọc, hãy thử lại sau giây lát."));
+        return Vec::new();
+    }
+    list::selected(ui)
+        .into_iter()
+        .map(|(target, _)| target)
+        .collect()
+}
+
+/// Chế độ thử đang bật mà chưa có thư mục thử thì mời chọn.
+pub fn can_edit(ui: Ui) -> bool {
+    let missing =
+        with(|app| app.settings.sandbox_on && app.settings.sandbox.as_os_str().is_empty());
+    match missing {
+        Some(true) => {
+            let dialog = dialogs::Dialog {
+                title: "Chế độ thử đang bật",
+                text: "QCfile chỉ sửa file trong một thư mục thử do bạn chọn. Hãy chép vài file không \
+                       quan trọng vào một thư mục riêng, rồi chọn thư mục đó.",
+                buttons: &["Chọn thư mục thử", "Để sau"],
+                ..Default::default()
+            };
+            if dialog.show(ui.window).0 == Some(0) {
+                pick_sandbox(ui);
+            }
+            // Chọn xong thì bấm lại lệnh: người dùng cần thấy thư mục mình vừa chọn đã.
+            false
+        }
+        Some(false) => true,
+        None => false,
+    }
+}
+
+pub fn pick_sandbox(ui: Ui) -> bool {
+    let Some(path) = dialogs::pick_folder(ui.window, "Chọn thư mục thử") else {
+        return false;
+    };
+    with(|app| {
+        app.settings.sandbox = path.clone();
+        app.settings.sandbox_on = true;
+        app.worker.set_sandbox(sandbox(&app.settings));
+        app.show_banner();
+        app.save();
+        app.go(path);
+    });
+    true
+}
+
+pub fn toggle_sandbox(ui: Ui) {
+    let Some(on) = with(|app| app.settings.sandbox_on) else {
+        return;
+    };
+    let text = "QCfile sẽ xóa, chuyển, đổi tên được file ở mọi nơi, trừ các thư mục của Windows. Chỉ \
+                tắt khi bạn đã dùng thử và thấy ổn.";
+    if on
+        && !dialogs::confirm(
+            ui.window,
+            "Tắt chế độ thử?",
+            text,
+            "Tắt chế độ thử",
+            "Giữ bật",
+        )
+    {
+        return;
+    }
+    with(|app| {
+        app.settings.sandbox_on = !on;
+        app.worker.set_sandbox(sandbox(&app.settings));
+        app.show_banner();
+        app.save();
+    });
+}
+
+pub fn focus_input(ui: Ui, input: HWND) {
+    use windows::Win32::UI::Controls::EM_SETSEL;
+    ui.focus(input);
+    send(input, EM_SETSEL, 0, -1);
+}
+
+pub fn next_control(ui: Ui) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+    let order = [ui.list, ui.address, ui.filter, ui.places];
+    // SAFETY: hai hàm không có điều kiện gì.
+    let (focus, back) = unsafe { (GetFocus(), GetKeyState(VK_SHIFT.0.into()) < 0) };
+    let at = order
+        .iter()
+        .position(|control| *control == focus)
+        .unwrap_or(0);
+    let step = if back { order.len() - 1 } else { 1 };
+    focus_input_or_control(ui, order[(at + step) % order.len()]);
+}
+
+pub fn focus_input_or_control(ui: Ui, control: HWND) {
+    if control == ui.address || control == ui.filter {
+        focus_input(ui, control);
+    } else {
+        ui.focus(control);
+    }
+}
+
+/// Esc: dừng việc đang chạy, hoặc bỏ lọc, hoặc quay về danh sách.
+pub fn stop(ui: Ui) {
+    with(|app| {
+        if app.busy > 0 {
+            app.worker.stop();
+            app.say("Đang dừng...");
+        } else if !app.tab().filter.is_empty() {
+            app.tabs[app.active].filter.clear();
+            app.ui.set_filter("");
+            list::rearrange(app.ui, &app.view());
+        } else {
+            app.ui.set_address(&app.folder());
+        }
+    });
+    ui.focus_list();
+}
+
+pub fn filter_changed() {
+    with(|app| {
+        let text = text_of(app.ui.filter);
+        if text != app.tab().filter {
+            app.tabs[app.active].filter = text;
+            list::rearrange(app.ui, &app.view());
+        }
+    });
+}
+
+pub fn show_journal(ui: Ui) {
+    let Some(file) = own::journal_file().filter(|file| file.exists()) else {
+        dialogs::info(
+            ui.window,
+            "Tháng này chưa có nhật ký",
+            "QCfile chưa sửa file nào.",
+        );
+        return;
+    };
+    let folder =
+        env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    if let Err(error) = Process::new(folder.join(r"System32\notepad.exe"))
+        .arg(file)
+        .spawn()
+    {
+        dialogs::info(ui.window, "Không mở được Notepad", &explain_io(&error));
+    }
+}
+
+/// Báo việc lần trước bị tắt ngang.
+pub fn tell_unfinished(items: &[own::Unfinished]) {
+    let Some(ui) = ui() else {
+        return;
+    };
+    let mut text = String::from(
+        "Lần trước QCfile hoặc máy bị tắt khi đang làm dở. Hãy xem các mục này còn đủ không:\n\n",
+    );
+    let pairs: Vec<_> = items
+        .iter()
+        .flat_map(|item| item.items.iter().map(move |pair| (&item.work, pair)))
+        .collect();
+    for (work, (from, to)) in pairs.iter().take(6) {
+        text += &format!("•  {work}: {}", from.display());
+        if !to.as_os_str().is_empty() {
+            text += &format!("\n    tới {}", to.display());
+        }
+        text.push('\n');
+    }
+    if pairs.len() > 6 {
+        text += &format!("...và {} mục khác\n", pairs.len() - 6);
+    }
+    let dialog = dialogs::Dialog {
+        title: "Có việc chưa làm xong",
+        text: text.trim_end(),
+        buttons: &["Mở thư mục", "Đóng"],
+        is_warning: true,
+        ..Default::default()
+    };
+    if dialog.show(ui.window).0 == Some(0)
+        && let Some((_, (from, _))) = pairs.first()
+        && let Some(folder) = from.parent()
+    {
+        with(|app| app.new_tab(folder.to_owned()));
+    }
+}

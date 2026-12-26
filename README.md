@@ -1,5 +1,29 @@
 # QCfile
 
-App quản lý file nhẹ cho Windows 10, chạy cạnh File Explorer. Đang làm, bản hiện tại chỉ có cửa sổ trống.
+App quản lý file nhẹ cho Windows 10, chạy cạnh File Explorer. Ưu tiên cao nhất là không làm mất file.
+
+## Dùng lần đầu
+
+1. Tải `qcfile.exe` ở mục [Releases](https://github.com/quoccuong9969ag-oss/QCfile/releases), để ở đâu cũng được rồi mở. Windows có thể hiện "Windows đã bảo vệ máy tính của bạn" vì file chưa có chữ ký: bấm **Thông tin thêm** rồi **Vẫn chạy**.
+2. Tạo một thư mục riêng, chép vào đó vài file không quan trọng.
+3. Bấm dải màu vàng trong app và chọn thư mục đó làm thư mục thử. App chỉ sửa được trong thư mục này.
+4. Khi đã tin app thì tắt ở **Menu > Chế độ thử**.
+
+## Phím tắt
+
+| Phím | Việc |
+|---|---|
+| Enter, Backspace | Mở, lên thư mục cha |
+| Alt+← → | Lùi, tiến |
+| Ctrl+T, Ctrl+W, Ctrl+Tab | Mở, đóng, đổi tab |
+| Ctrl+L, Ctrl+F | Gõ đường dẫn, lọc |
+| Ctrl+C, Ctrl+X, Ctrl+V | Chép, cắt, dán |
+| F2, Ctrl+Shift+N | Đổi tên, thư mục mới |
+| Delete | Vào Thùng rác |
+| Shift+Delete | Xóa hẳn, có hỏi lại |
+| Ctrl+Z, Ctrl+Y | Hoàn tác, làm lại |
+| Ctrl+H, F5, Esc | Hiện file ẩn, đọc lại, dừng việc đang chạy |
+
+Cài đặt và nhật ký nằm trong `%LOCALAPPDATA%\QCfile`. App không kết nối mạng.
 
 Kế hoạch: [PLAN.md](PLAN.md). Thay đổi từng bản: [CHANGELOG.md](CHANGELOG.md).
