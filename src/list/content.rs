@@ -6,15 +6,9 @@ use std::{
     path::Path,
 };
 
-use windows::{
-    Win32::Storage::IndexServer::{
-        CHUNK_NO_BREAK, CHUNK_TEXT, IFILTER_INIT_CANON_HYPHENS, IFILTER_INIT_CANON_PARAGRAPHS,
-        IFILTER_INIT_CANON_SPACES, IFILTER_INIT_HARD_LINE_BREAKS, IFilter, LoadIFilter, STAT_CHUNK,
-    },
-    core::{HSTRING, IUnknown, Interface, PWSTR},
-};
 use zip::ZipArchive;
 
+use super::filter;
 use crate::{
     model::{
         decode,
@@ -32,7 +26,7 @@ const HEAD: usize = 8192;
 
 /// Các loại Windows có sẵn bộ lấy chữ (PDF, Word và Excel đời cũ).
 const FILTERED: &[&str] = &[
-    "pdf", "doc", "dot", "xls", "xlt", "ppt", "pps", "rtf", "msg", "eml",
+    "pdf", "doc", "dot", "xls", "xlt", "ppt", "pps", "msg", "eml",
 ];
 const WORD: &[&str] = &["docx", "docm", "dotx"];
 const EXCEL: &[&str] = &["xlsx", "xlsm", "xltx"];
@@ -44,9 +38,10 @@ const NEVER: &[&str] = &[
 
 /// Loại tài liệu mà chữ nằm lẫn trong định dạng riêng.
 pub fn is_document(extension: &str) -> bool {
-    [FILTERED, WORD, EXCEL, SLIDES, OPEN]
-        .iter()
-        .any(|kinds| kinds.contains(&extension))
+    extension == "rtf"
+        || [FILTERED, WORD, EXCEL, SLIDES, OPEN]
+            .iter()
+            .any(|kinds| kinds.contains(&extension))
 }
 
 /// File không thể có chữ để tìm: ảnh, video, nhạc, file nén, chương trình.
@@ -77,7 +72,7 @@ pub struct Unread;
 /// File chữ dài hơn `limit` thì báo không đọc được.
 pub fn text(path: &Path, extension: &str, limit: u64) -> Result<Option<String>, Unread> {
     if FILTERED.contains(&extension) {
-        return filtered(path).map(Some).ok_or(Unread);
+        return filter::text(path, extension).map(Some).map_err(|_| Unread);
     }
     let mut file = File::open(verbatim(path)).map_err(|_| Unread)?;
     if [WORD, EXCEL, SLIDES, OPEN]
@@ -85,6 +80,13 @@ pub fn text(path: &Path, extension: &str, limit: u64) -> Result<Option<String>, 
         .any(|kinds| kinds.contains(&extension))
     {
         return packed(file, extension).map(Some).ok_or(Unread);
+    }
+    if extension == "rtf" {
+        let mut bytes = Vec::new();
+        file.take(LARGEST)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Unread)?;
+        return Ok(Some(decode::rtf(&bytes)));
     }
     let mut head = Vec::new();
     let mut start = Read::by_ref(&mut file).take(HEAD as u64);
@@ -188,68 +190,4 @@ fn own_values(sheet: &str) -> String {
         }
     }
     out
-}
-
-/// Nhờ bộ lấy chữ của Windows, thứ mà ô tìm kiếm của Windows vẫn dùng.
-fn filtered(path: &Path) -> Option<String> {
-    const MOST: usize = LARGEST as usize;
-    /// Vẫn còn chữ, nhưng đây là đoạn cuối (`FILTER_S_LAST_TEXT`).
-    const LAST_TEXT: i32 = 0x0004_1709;
-    /// Một phần nhúng không đọc được thì bỏ qua (`FILTER_E_EMBEDDING_UNAVAILABLE`, `..._LINK_...`).
-    const SKIPPED: [u32; 2] = [0x8004_1707, 0x8004_1708];
-    let flags = IFILTER_INIT_CANON_PARAGRAPHS.0
-        | IFILTER_INIT_HARD_LINE_BREAKS.0
-        | IFILTER_INIT_CANON_HYPHENS.0
-        | IFILTER_INIT_CANON_SPACES.0;
-    let mut out = String::new();
-    // SAFETY: luồng này đã bật COM; con trỏ là biến cục bộ; `from_raw` nhận đúng một tham chiếu mà
-    // `LoadIFilter` trao. Không xin thuộc tính nào, chỉ xin
-    // phần chữ.
-    unsafe {
-        let mut raw = std::ptr::null_mut();
-        LoadIFilter(
-            &HSTRING::from(path.as_os_str()),
-            None::<&IUnknown>,
-            &mut raw,
-        )
-        .ok()?;
-        if raw.is_null() {
-            return None;
-        }
-        let filter = IUnknown::from_raw(raw).cast::<IFilter>().ok()?;
-        let mut found = 0;
-        if filter.Init(flags as u32, &[], &mut found) < 0 {
-            return None;
-        }
-        let mut buffer = [0u16; 4096];
-        while out.len() < MOST {
-            let mut chunk = STAT_CHUNK::default();
-            let code = filter.GetChunk(&mut chunk);
-            if SKIPPED.contains(&(code as u32)) {
-                continue;
-            }
-            if code < 0 {
-                break; // Hết file.
-            }
-            if chunk.flags.0 & CHUNK_TEXT.0 == 0 {
-                continue;
-            }
-            if chunk.breakType != CHUNK_NO_BREAK {
-                out.push('\n');
-            }
-            loop {
-                let mut length = buffer.len() as u32;
-                let code = filter.GetText(&mut length, PWSTR(buffer.as_mut_ptr()));
-                if code < 0 {
-                    break;
-                }
-                let length = buffer.len().min(length as usize);
-                out += &String::from_utf16_lossy(&buffer[..length]);
-                if code == LAST_TEXT || length == 0 || out.len() > MOST {
-                    break;
-                }
-            }
-        }
-    }
-    Some(out)
 }

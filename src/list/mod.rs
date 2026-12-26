@@ -3,6 +3,7 @@
 pub mod bin;
 pub mod content;
 pub mod details;
+pub mod filter;
 pub mod search;
 pub mod tree;
 pub mod watch;

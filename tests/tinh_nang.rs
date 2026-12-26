@@ -14,7 +14,7 @@ use std::{
 
 use chung::{Answers, Lab, engine, read, target};
 use qcfile::{
-    list::{bin, content, details, search, tree},
+    list::{bin, content, details, filter, search, tree},
     model::{
         entry::{Column, Entry},
         view::{Big, Find, Type, View, When, arrange},
@@ -239,6 +239,8 @@ fn tim_trong_noi_dung() {
         let text = content::text(&lab.at("sâu").join(name), extension, 1 << 20);
         println!("CKT | chữ trong {name}: {text:?}");
     }
+    let text = filter::text(&lab.at(r"sâu\in.pdf"), "pdf");
+    println!("CKT | bộ lấy chữ PDF: {text:?}");
     let (deep, inside) = found(&lab.0, "tien dien", content);
     assert_eq!(inside, ["ngay-day.txt"]);
     for name in ["ghi chú.txt", "rong.txt", "thư.docx", "bảng.xlsx", "cu.rtf"] {

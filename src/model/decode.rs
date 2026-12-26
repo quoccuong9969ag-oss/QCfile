@@ -98,6 +98,117 @@ fn unescape(text: &str, out: &mut String) {
     }
 }
 
+/// Chữ trong file RTF. Nhóm chứa phông, màu, kiểu, hình thì bỏ qua.
+pub fn rtf(bytes: &[u8]) -> String {
+    const HIDDEN: [&str; 12] = [
+        "filetbl",
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "object",
+        "listtable",
+        "generator",
+        "themedata",
+        "datastore",
+        "latentstyles",
+    ];
+    let mut out = String::new();
+    // Mỗi nhóm đang mở: có bị bỏ qua không, và sau một chữ Unicode phải bỏ mấy ký tự thay thế.
+    let mut groups = vec![(false, 1)];
+    let mut skip = 0;
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at).copied() {
+        at += 1;
+        let (hidden, spare) = groups.last().copied().unwrap_or((false, 1));
+        let mut put = |letter: char| {
+            if skip > 0 {
+                skip -= 1;
+            } else if !hidden {
+                out.push(letter);
+            }
+        };
+        match byte {
+            b'{' => groups.push((hidden, spare)),
+            b'}' => {
+                if groups.len() > 1 {
+                    groups.pop();
+                }
+                skip = 0;
+            }
+            b'\r' | b'\n' => {}
+            b'\\' => {
+                let start = at;
+                while bytes.get(at).is_some_and(u8::is_ascii_alphabetic) {
+                    at += 1;
+                }
+                if at == start {
+                    // Ký hiệu một ký tự: `\'e9`, `\{`, `\*`...
+                    let sign = bytes.get(at).copied().unwrap_or(b' ');
+                    at += 1;
+                    match sign {
+                        b'\'' => {
+                            let code = bytes.get(at..at + 2).unwrap_or_default();
+                            at += 2;
+                            let code = std::str::from_utf8(code).unwrap_or_default();
+                            put(windows_1252(u8::from_str_radix(code, 16).unwrap_or(b' ')));
+                        }
+                        b'*' => {
+                            if let Some(group) = groups.last_mut() {
+                                group.0 = true;
+                            }
+                        }
+                        b'~' => put(' '),
+                        b'{' | b'}' | b'\\' => put(char::from(sign)),
+                        _ => {}
+                    }
+                    continue;
+                }
+                let word = String::from_utf8_lossy(&bytes[start..at]);
+                let digits = at;
+                while bytes
+                    .get(at)
+                    .is_some_and(|b| b.is_ascii_digit() || (*b == b'-' && at == digits))
+                {
+                    at += 1;
+                }
+                let number = std::str::from_utf8(&bytes[digits..at]).unwrap_or_default();
+                let number: Option<i32> = number.parse().ok();
+                if bytes.get(at) == Some(&b' ') {
+                    at += 1;
+                }
+                match &*word {
+                    "par" | "line" | "row" | "sect" | "page" if !hidden => out.push('\n'),
+                    "tab" | "cell" if !hidden => out.push('\t'),
+                    "uc" => {
+                        if let Some(group) = groups.last_mut() {
+                            group.1 = number.unwrap_or(1).max(0);
+                        }
+                    }
+                    "u" => {
+                        // Số âm là số 16 bit có dấu.
+                        let code = number.unwrap_or(32).rem_euclid(1 << 16) as u32;
+                        if !hidden {
+                            out.push(char::from_u32(code).unwrap_or(' '));
+                        }
+                        skip = spare;
+                    }
+                    "bin" => at += number.unwrap_or(0).max(0) as usize,
+                    word if HIDDEN.contains(&word) => {
+                        if let Some(group) = groups.last_mut() {
+                            group.0 = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => put(windows_1252(byte)),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +228,15 @@ mod tests {
         assert_eq!(whole(b"").unwrap(), "");
         // Cắt giữa chữ "ó".
         assert_eq!(text(b"H\xC3", false).unwrap(), "H");
+    }
+
+    #[test]
+    fn chu_trong_rtf() {
+        let file = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator x;}\f0\fs20 caf\'e9 \u272?i\par {\b a\{b}{\pict 00ff}}";
+        assert_eq!(rtf(file), "café Đi\na{b");
+        assert_eq!(rtf(b"\\"), "");
+        assert_eq!(rtf(b"}}{\\u"), " ");
+        assert_eq!(rtf(b"\\bin999 a\\'"), "");
     }
 
     #[test]

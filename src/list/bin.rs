@@ -14,7 +14,7 @@ use windows::{
         UI::Shell::{
             BHID_EnumItems, FOLDERID_RecycleBinFolder, IEnumShellItems, IShellItem, IShellItem2,
             KF_FLAG_DEFAULT, SHGetKnownFolderItem, SHQUERYRBINFO, SHQueryRecycleBinW,
-            SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+            SIGDN_FILESYSPATH, SIGDN_PARENTRELATIVE,
         },
     },
     core::{GUID, Interface, PCWSTR, Result},
@@ -69,7 +69,7 @@ pub fn each(mut each: impl FnMut(Binned)) -> Result<()> {
                 continue;
             };
             let path = PathBuf::from(take(path));
-            let mut name = item.GetDisplayName(SIGDN_NORMALDISPLAY).map_or_else(
+            let mut name = item.GetDisplayName(SIGDN_PARENTRELATIVE).map_or_else(
                 |_| String::new(),
                 |name| take(name).to_string_lossy().into_owned(),
             );

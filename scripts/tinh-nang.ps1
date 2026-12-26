@@ -32,7 +32,7 @@ $folder = Join-Path $root "thu"
 $settings = Join-Path $env:QCFILE_DU_LIEU "cai-dat.txt"
 New-Item $env:QCFILE_DU_LIEU, (Join-Path $folder "Kho\Trong") -ItemType Directory -Force | Out-Null
 
-function Child([string]$Class, [IntPtr]$Parent = $script:main) { [Tn]::FindWindowEx($Parent, [IntPtr]::Zero, $Class, $null) }
+function Child([string]$Class, [IntPtr]$Parent = $script:main) { [Tn]::FindWindowEx($Parent, [IntPtr]::Zero, $Class, [NullString]::Value) }
 function Status { [Tn]::Text((Child "msctls_statusbar32")) }
 function Title { [Tn]::Text($script:main) }
 function Count { [int][Tn]::Send((Child "SysListView32"), 0x1004, [IntPtr]0, [IntPtr]0) }
@@ -74,7 +74,7 @@ function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 12) {
     "ĐẠT | $What ($([int]$clock.ElapsedMilliseconds) ms)" | Out-Host
 }
 function Press([byte[]]$Keys) {
-    if (-not [Tn]::FindWindow("QCfileBatch", $null) -and -not $script:inMenu) { [Tn]::SetForegroundWindow($script:main) | Out-Null }
+    if ([Tn]::FindWindow("QCfileBatch", [NullString]::Value) -eq [IntPtr]::Zero -and -not $script:inMenu) { [Tn]::SetForegroundWindow($script:main) | Out-Null }
     foreach ($key in $Keys) { [Tn]::keybd_event($key, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 15 }
     [array]::Reverse($Keys)
     foreach ($key in $Keys) { [Tn]::keybd_event($key, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 15 }
@@ -163,10 +163,15 @@ try {
         Wait-For "xem trước Word khi máy không có Office" { [Tn]::IsWindowVisible($hosted) -or [Tn]::Text($text).Trim() -eq "Trong file Word" }
         (Shot "xem-truoc-word.png").Dispose()
         Find "van"
-        Wait-For "xem trước RTF" { ([Tn]::IsWindowVisible($hosted) -and (Child $null $hosted)) -or [Tn]::Text($text) -like "*chu trong rtf*" }
+        Wait-For "xem trước RTF" { ([Tn]::IsWindowVisible($hosted) -and [Tn]::FindWindowEx($hosted, [IntPtr]::Zero, [NullString]::Value, [NullString]::Value) -ne [IntPtr]::Zero) -or [Tn]::Text($text) -like "*chu trong rtf*" }
         Start-Sleep -Milliseconds 700
         (Shot "xem-truoc-rtf.png").Dispose()
-        "ĐO | RTF do bộ xem trước của Windows vẽ: $([Tn]::IsWindowVisible($hosted))" | Out-Host
+        $spot = Area $pane
+        $screen = New-Object Drawing.Bitmap ($spot.Right - $spot.Left), 120
+        $graphics = [Drawing.Graphics]::FromImage($screen); $graphics.CopyFromScreen($spot.Left, $spot.Top, 0, 0, $screen.Size)
+        $dark = 0; for ($y = 4; $y -lt 116; $y++) { for ($x = 4; $x -lt $screen.Width - 4; $x++) { if ($screen.GetPixel($x, $y).GetBrightness() -lt 0.4) { $dark++ } } }
+        "ĐO | RTF do bộ xem trước của Windows vẽ: $([Tn]::IsWindowVisible($hosted)), điểm chữ đậm: $dark" | Out-Host
+        if ($dark -lt 20) { throw "Khung xem trước RTF trống" }
         # Đang xem trước vẫn đổi tên được file.
         Press @(113); Write-Keys "vanmoi"; Press @(13)
         Wait-For "đổi tên file đang xem trước" { Test-Path (Join-Path $folder "VANMOI.rtf") }
@@ -200,12 +205,12 @@ try {
         Find "do1"
         Press @(16, 40); Press @(16, 40)
         Press @(113)
-        Wait-For "F2 với nhiều file mở bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero }
-        $box = [Tn]::FindWindow("QCfileBatch", $null)
+        Wait-For "F2 với nhiều file mở bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", [NullString]::Value) -ne [IntPtr]::Zero }
+        $box = [Tn]::FindWindow("QCfileBatch", [NullString]::Value)
         $way = Child "ComboBox" $box
         [Tn]::Send($way, 0x14E, [IntPtr]1, [IntPtr]0) | Out-Null
         [Tn]::Send($box, 0x111, [IntPtr](1 -shl 16 -bor 10), $way) | Out-Null
-        $first = Child "Edit" $box; $second = [Tn]::FindWindowEx($box, $first, "Edit", $null)
+        $first = Child "Edit" $box; $second = [Tn]::FindWindowEx($box, $first, "Edit", [NullString]::Value)
         if ([Tn]::Text($first) -ne "do") { throw "Gợi ý tên sai: $([Tn]::Text($first))" }
         [Tn]::SendText($first, 12, [IntPtr]0, "Đà Lạt") | Out-Null
         [Tn]::SendText($second, 12, [IntPtr]0, "08") | Out-Null
@@ -213,7 +218,7 @@ try {
         $yes = [Tn]::FindWindowEx($box, [IntPtr]::Zero, "Button", "Đổi tên")
         [Tn]::PostMessageW($yes, 0xF5, [IntPtr]0, [IntPtr]0) | Out-Null
         Wait-For "đổi tên ba file kèm số" { @("08", "09", "10" | Where-Object { Test-Path (Join-Path $folder "Đà Lạt $_.png") }).Count -eq 3 }
-        if ([Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero) { throw "Bảng đổi tên chưa đóng" }
+        if ([Tn]::FindWindow("QCfileBatch", [NullString]::Value) -ne [IntPtr]::Zero) { throw "Bảng đổi tên chưa đóng" }
         Start-Sleep -Milliseconds 500
         Press @(17, 90)
         Wait-For "một lần Ctrl+Z trả cả ba tên" { @("do1", "do2", "do3" | Where-Object { Test-Path (Join-Path $folder "$_.png") }).Count -eq 3 }
@@ -310,15 +315,15 @@ try {
         Wait-For "xem trước khi mở lại app" { [Tn]::IsWindowVisible((Child "Edit" $pane)) }
         $dark = (Look $pane).Back, (Look (Child "SysListView32")).Back
         Press @(17, 65); Press @(113)
-        Wait-For "bảng đổi tên lúc tối" { [Tn]::FindWindow("QCfileBatch", $null) -ne [IntPtr]::Zero }
-        $box = [Tn]::FindWindow("QCfileBatch", $null)
+        Wait-For "bảng đổi tên lúc tối" { [Tn]::FindWindow("QCfileBatch", [NullString]::Value) -ne [IntPtr]::Zero }
+        $box = [Tn]::FindWindow("QCfileBatch", [NullString]::Value)
         Start-Sleep -Milliseconds 400
         (Shot "doi-ten-toi.png" $box).Dispose()
         $dark += (Look (Child "SysListView32" $box) $box).Back, (Look (Child "Edit" $box) $box).Back, (Look (Child "ComboBox" $box) $box).Back
         "ĐO | nền lúc tối: khung xem trước, danh sách, bảng đổi tên, ô gõ, ô chọn = $dark" | Out-Host
         if ($dark | Where-Object { $_ -gt 110 }) { throw "Có phần vẫn sáng khi Windows tối" }
         Press @(27)
-        Wait-For "Esc đóng bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", $null) -eq [IntPtr]::Zero }
+        Wait-For "Esc đóng bảng đổi tên" { [Tn]::FindWindow("QCfileBatch", [NullString]::Value) -eq [IntPtr]::Zero }
         Set-ItemProperty $personal AppsUseLightTheme 1 -Type DWord
         Close
         $saved = Get-Content $settings -Raw
