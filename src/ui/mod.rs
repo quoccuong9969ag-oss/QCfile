@@ -185,7 +185,13 @@ fn hand_over(path: Option<&Path>) -> bool {
 pub fn run() -> Result<()> {
     let asked = env::args_os()
         .nth(1)
-        .map(PathBuf::from)
+        // `"C:\"` trên dòng lệnh thành `C:"`: dấu \ cuối bị hiểu là để giữ dấu ngoặc kép.
+        .map(
+            |path| match path.to_str().and_then(|text| text.strip_suffix('"')) {
+                Some(text) => PathBuf::from(format!("{text}\\")),
+                None => PathBuf::from(path),
+            },
+        )
         .filter(|path| path.is_dir());
     if hand_over(asked.as_deref()) {
         return Ok(());
